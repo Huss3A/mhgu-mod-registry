@@ -27,6 +27,8 @@ PNG, JPG, WebP and GIF work, up to 15 MB each. Without that folder, the pictures
 2. A maintainer adds the `approved` label. The mod is added to `registry/` and the issue closes. Closing the issue without the label turns the mod down, and it won't be brought up again by itself.
 3. Every hour, the latest release of each mod is read and the site is rebuilt. If a mod's release breaks, its last good version stays listed.
 
+To see what's new without waiting, run "Look for mods" in the Actions tab. It lists new mods on the run's page, and only puts the ones you name up for approval.
+
 | Folder | What |
 |---|---|
 | `registry/` | One file per listed mod: its ID and repo. Delete a file to remove the mod |

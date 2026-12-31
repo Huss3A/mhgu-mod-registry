@@ -1,0 +1,33 @@
+name: Look for mods
+
+# Run by hand: shows new mods on the run's page. Only the ones you name are put up for approval.
+on:
+  workflow_dispatch:
+    inputs:
+      repos:
+        description: Mods to put up for approval, separated by commas, or "all". Leave empty to only look.
+        required: false
+        type: string
+
+# Only looking never waits. Putting mods up takes turns with "Find new mods", so nothing is put up twice.
+concurrency:
+  group: ${{ inputs.repos && 'find-mods' || github.run_id }}
+
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "26"
+      - run: npm ci
+        working-directory: scripts
+      - run: npm run submission -- look
+        working-directory: scripts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOS: ${{ inputs.repos }}

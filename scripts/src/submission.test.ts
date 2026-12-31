@@ -27,6 +27,7 @@ type Options = {
   template?: string;
   waiting?: { number: number; body: string }[];
   earlier?: string[];
+  repos?: string;
 };
 
 function issueBody(repoLink: string, playsOn = "Both") {
@@ -40,7 +41,7 @@ function issueBody(repoLink: string, playsOn = "Both") {
   ].join("\n\n");
 }
 
-async function submit(command: "check" | "approve" | "find", options: Options = {}) {
+async function submit(command: "check" | "approve" | "find" | "look", options: Options = {}) {
   const zip = new AdmZip();
   for (const [name, content] of Object.entries(options.files ?? { "romfs/a": "1" })) {
     zip.addFile(name, Buffer.from(content));
@@ -129,6 +130,7 @@ async function submit(command: "check" | "approve" | "find", options: Options = 
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 
+  let summary = "";
   const folder = await fsp.mkdtemp(path.join(os.tmpdir(), "submission-"));
   try {
     const event = path.join(folder, "event.json");
@@ -149,14 +151,17 @@ async function submit(command: "check" | "approve" | "find", options: Options = 
         GITHUB_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
         GITHUB_REPOSITORY: "me/list",
         GITHUB_EVENT_PATH: event,
+        GITHUB_STEP_SUMMARY: path.join(folder, "summary.md"),
+        REPOS: options.repos ?? "",
         REGISTRY_DIRECTORY: path.join(folder, "registry"),
       },
     });
+    summary = await fsp.readFile(path.join(folder, "summary.md"), "utf8").catch(() => "");
   } finally {
     server.close();
     await fsp.rm(folder, { recursive: true, force: true });
   }
-  return { ...state, labels: [...labels], text: state.comments.join("\n") };
+  return { ...state, summary, labels: [...labels], text: state.comments.join("\n") };
 }
 
 test("understands different ways to write a repo link", () => {
@@ -207,6 +212,26 @@ describe("submissions", { concurrency: true }, () => {
     const listed = await submit("find", { tagged, registry: [{ id: "fox/trap", repo: "fox/Trap" }] });
     const refused = await submit("find", { tagged, earlier: ["https://github.com/fox/trap"] });
     assert.deepEqual([listed.opened, refused.opened], [[], []]);
+  });
+
+  test("looking by hand lists new mods, but only puts up the ones that are named", async () => {
+    const tagged = ["Fox/empty", "Fox/trap"];
+    const [looked, other, named, linked, all, nothing] = await Promise.all([
+      submit("look", { tagged }),
+      submit("look", { tagged, repos: "Fox/other" }),
+      submit("look", { tagged, repos: "x, TRAP" }),
+      submit("look", { tagged, repos: "https://github.com/Fox/trap" }),
+      submit("look", { tagged, repos: "all" }),
+      submit("look", {}),
+    ]);
+    assert.deepEqual([looked, other, named, linked, all, nothing].map(({ opened }) => opened.length), [0, 0, 1, 1, 1, 0]);
+    assert.deepEqual([looked.comments, looked.labels], [[], []]);
+    assert.match(looked.summary, /Fox\/trap: ready, not put up/);
+    assert.match(looked.summary, /Fox\/empty: not ready/);
+    assert.match(other.summary, /`fox\/other`: not among the new mods/);
+    assert.match(named.summary, /Fox\/trap: put up for approval in #7/);
+    assert.doesNotMatch(all.summary, /not among/);
+    assert.match(nothing.summary, /Nothing new/);
   });
 
   test("a mod made from the template is found without a topic, but a copied sentence isn't enough", async () => {

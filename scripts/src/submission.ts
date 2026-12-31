@@ -3,6 +3,7 @@
 //   approve: checks again, adds the mod to the registry and closes the issue
 //   find:    opens such an issue for each new repo that was made from our
 //            template or has the "mhgu-mod" topic
+//   look:    lists those repos, and only opens issues for the ones named in REPOS
 
 import { promises as fsp } from "node:fs";
 import path from "node:path";
@@ -309,7 +310,8 @@ async function isFromTemplate(repoPath: string) {
   return data.template_repository?.full_name.toLowerCase() === template.toLowerCase();
 }
 
-async function findNew(registry: RegistryEntry[]) {
+// Without "wanted", every new mod is put up for approval. With it, only those are, and the rest are just listed.
+async function findNew(registry: RegistryEntry[], wanted?: string[]) {
   const octokit = getOctokit();
   const [owner, repo] = process.env.GITHUB_REPOSITORY!.split("/");
   const tagged = await search(`topic:${TOPIC}`);
@@ -329,6 +331,14 @@ async function findNew(registry: RegistryEntry[]) {
   }
 
   let found = 0;
+  const summary: string[] = [];
+  const unknown = new Set(wanted);
+  const isWanted = (name: string) => {
+    if (!wanted) return true;
+    const matches = [name, name.split("/")[1], "all"].map((word) => word.toLowerCase());
+    for (const match of matches) unknown.delete(match);
+    return matches.some((match) => wanted.includes(match));
+  };
   const isTagged = new Set(tagged.map((repository) => repository.full_name));
   for (const repository of [...tagged, ...fromTemplate]) {
     const name = repository.full_name;
@@ -336,8 +346,10 @@ async function findNew(registry: RegistryEntry[]) {
     known.add(name.toLowerCase());
     if (found === MAX_FOUND_PER_RUN) {
       console.log("More are waiting for the next run");
+      summary.push("More are waiting for the next run");
       break;
     }
+    const putUp = isWanted(name);
     try {
       if (!isTagged.has(name) && !(await isFromTemplate(name))) continue;
       const body = formBody(name);
@@ -345,6 +357,11 @@ async function findNew(registry: RegistryEntry[]) {
       if (report.errors.length > 0) {
         // Often just not released yet, so look again next time instead of opening an issue.
         console.log(`${name} isn't ready:`, report.errors);
+        summary.push(`https://github.com/${name}: not ready. ${report.errors.join(" ")}`);
+        continue;
+      }
+      if (!putUp) {
+        summary.push(`https://github.com/${name}: ready, not put up`);
         continue;
       }
       const { data: issue } = await octokit.rest.issues.create({
@@ -359,23 +376,39 @@ async function findNew(registry: RegistryEntry[]) {
       await github.comment(describe(report));
       await github.label(LABELS.ready.name, []);
       console.log(`${name} is up for approval`);
+      summary.push(`https://github.com/${name}: put up for approval in #${issue.number}`);
     } catch (error) {
       console.error(`${name} failed:`, error);
+      summary.push(`https://github.com/${name}: couldn't be checked`);
       process.exitCode = 1;
     }
+  }
+
+  unknown.delete("all");
+  for (const name of unknown) {
+    summary.push(`${quote(name)}: not among the new mods. It may be listed, asked about before, or misspelled.`);
+  }
+
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    const lines = summary.length ? summary.map((line) => `- ${line}`) : ["Nothing new."];
+    await fsp.appendFile(process.env.GITHUB_STEP_SUMMARY, `### New mods\n${lines.join("\n")}\n`);
   }
 }
 
 async function run() {
   const command = process.argv[2];
-  if (command !== "check" && command !== "approve" && command !== "find") {
-    throw new Error("Usage: node src/submission.ts <check|approve|find>");
+  if (!["check", "approve", "find", "look"].includes(command)) {
+    throw new Error("Usage: node src/submission.ts <check|approve|find|look>");
   }
 
   const registry = await readRegistry(
     process.env.REGISTRY_DIRECTORY ?? path.join(ROOT, "registry"),
   );
   if (command === "find") return findNew(registry);
+  if (command === "look") {
+    const names = (process.env.REPOS ?? "").toLowerCase().split(/[\s,]+/).filter(Boolean);
+    return findNew(registry, names.map((name) => parseRepo(name)?.toLowerCase() ?? name));
+  }
 
   // The event holds the issue as it was when the label was added, so an edit
   // made right after approval can't swap in a different mod.
