@@ -26,7 +26,15 @@
     <label>Plays on <select id="target"><option value="">Anything</option><option value="recomp">PC recomp</option><option value="game">Switch and emulators</option></select></label>
     <label>Sort by <select id="sort"><option value="new">Last updated</option><option value="top">Downloads</option><option value="name">Name</option></select></label>
   </form>
-  <p id="status" role="status">Loading mods…</p>
+  <div class="bar">
+    <p id="status" role="status">Loading mods…</p>
+    <fieldset id="views">
+      <legend>View</legend>
+      <label><input type="radio" name="view" value="cards" checked>Cards</label>
+      <label><input type="radio" name="view" value="list">List</label>
+      <label><input type="radio" name="view" value="compact">Compact</label>
+    </fieldset>
+  </div>
   <div id="list"></div>
 
   <section id="share">

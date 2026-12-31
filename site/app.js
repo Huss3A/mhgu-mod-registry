@@ -79,10 +79,10 @@ function entry(mod) {
     category && CATEGORIES[category],
     mod.targets.length ? `Plays on ${targetText(mod.targets)}` : "",
     `Updated ${dateText(mod.releasedAt)}`,
-    `${number.format(mod.downloadCount)} ${mod.downloadCount === 1 ? "download" : "downloads"}`,
+    `${number.format(mod.downloadCount)}\u00a0${mod.downloadCount === 1 ? "download" : "downloads"}`,
   ].filter(Boolean);
 
-  const text = el("div", {},
+  const text = el("div", { className: "text" },
     el("h3", { textContent: mod.name }),
     el("p", { className: "soft", textContent: `by ${mod.authors.join(", ")}` }),
     el("p", { className: "about", textContent: mod.description }),
@@ -104,8 +104,20 @@ function entry(mod) {
 function render() {
   const shown = mods.filter(matches).sort(SORTS[$("sort").value]);
   $("list").replaceChildren(...shown.map(entry));
-  $("status").textContent = shown.length ? "" : "No mods match. Try fewer words or another category.";
+  $("status").textContent = shown.length ? `${shown.length} ${shown.length === 1 ? "mod" : "mods"}` : "No mods match. Try fewer words or another category.";
 }
+
+// The chosen view is remembered, unless the browser doesn't allow storage.
+function setView(view) {
+  $("list").className = view;
+  try { localStorage.setItem("view", view); } catch {}
+}
+let savedView;
+try { savedView = localStorage.getItem("view"); } catch {}
+const viewInputs = [...document.getElementsByName("view")];
+(viewInputs.find((input) => input.value === savedView) ?? viewInputs[0]).checked = true;
+setView(viewInputs.find((input) => input.checked).value);
+$("views").addEventListener("change", (event) => setView(event.target.value));
 
 // Links such as #mod/kat/late-join go to that mod, even if a filter was hiding it.
 function goToMod() {
