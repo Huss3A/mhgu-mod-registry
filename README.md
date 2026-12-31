@@ -5,15 +5,15 @@ Mods stay in their creators' own GitHub repos. This repo only holds one small fi
 
 ## Get your mod listed
 - **No repo yet:** use "Share a mod" on the [site](https://huss3a.github.io/mhgu-mod-registry/#share). It starts you off with the [template](https://github.com/Huss3A/mhgu-mod-template), and your mod is put up for approval by itself once it's published.
-- **Already on GitHub:** [send your repo's link](https://github.com/Huss3A/mhgu-mod-registry/issues/new?template=submit-mod.yml). It needs a published release with the mod's `.zip`.
-- **Or let it be found:** add the [topic](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/classifying-your-repository-with-topics) `mhgu-mod` to your repo. Once it has a release with a readable mod `.zip`, it's put up for approval by itself.
+- **Already on GitHub:** [send your repo's link](https://github.com/Huss3A/mhgu-mod-registry/issues/new?template=submit-mod.yml). It needs a published release with the mod as a `.zip`, `.7z` or `.rar`.
+- **Or let it be found:** add the [topic](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/classifying-your-repository-with-topics) `mhgu-mod` to your repo. Once it has a release with a readable mod file, it's put up for approval by itself.
 
 You do this once. New releases are picked up within about an hour.
 
-A `manifest.json` in the zip ([dreamSort format](https://github.com/RTHKKona/dreamSort/blob/main/MANIFEST.md)) is recommended: name, version, category and requirements are read from it.
+A `manifest.json` in it ([dreamSort format](https://github.com/RTHKKona/dreamSort/blob/main/MANIFEST.md)) is recommended: name, version, category and requirements are read from it.
 
 ## Known limits
-- Only `.zip` files are read, and only JSON manifests. Pre-releases are ignored.
+- Only `.zip`, `.7z` and `.rar` files are read, without a password, and only JSON manifests. If a release has several formats, the zip is listed, because every mod manager opens those. Pre-releases are ignored.
 - One file per mod. If a release has separate files per platform, one is picked.
 - GitHub pauses the hourly jobs after 60 days without any commits here. The Actions page has a button to turn them back on.
 - Files over 60 MB are listed, but not looked into.

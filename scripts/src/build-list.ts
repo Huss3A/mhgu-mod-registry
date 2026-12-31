@@ -64,10 +64,10 @@ async function readJson<T>(filePath: string, fallback: T): Promise<T> {
 async function inspect(
   entry: RegistryEntry,
   asset: Asset,
-  zip: Buffer | undefined,
+  archive: Buffer | undefined,
   outputDirectory: string,
 ): Promise<Inspected> {
-  const manifest = zip ? readManifest(zip, entry.id) : undefined;
+  const manifest = archive ? await readManifest(archive, entry.id) : undefined;
   const [owner, repo] = entry.repo.split("/");
 
   let description: string | undefined;
@@ -90,7 +90,7 @@ async function inspect(
   }
 
   let note: string | undefined;
-  if (!zip) {
+  if (!archive) {
     note = `${asset.name} is too big to check, so its manifest wasn't read`;
   } else if (!manifest) {
     note = `${asset.name} has no manifest`;
@@ -108,13 +108,13 @@ async function buildEntry(
   const [owner, repo] = entry.repo.split("/");
   const { release, releases, asset } = await findRelease(entry.repo, entry.asset);
 
-  let zip: Buffer | undefined;
+  let archive: Buffer | undefined;
   let sha256 = githubDigest(asset);
   let inspected = sha256 ? cache[cacheKey(entry.id, sha256)] : undefined;
 
   if (!inspected) {
-    ({ zip, sha256 } = await downloadAsset(asset));
-    inspected = await inspect(entry, asset, zip, outputDirectory);
+    ({ archive, sha256 } = await downloadAsset(asset));
+    inspected = await inspect(entry, asset, archive, outputDirectory);
   }
   nextCache[cacheKey(entry.id, sha256!)] = inspected;
 

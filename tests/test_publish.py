@@ -1,5 +1,6 @@
 """Runs the starter template's publish script against real git repos, with a stand-in for `gh`."""
 
+import base64
 import importlib.util
 import json
 import os
@@ -12,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 TEMPLATE = Path(__file__).resolve().parent.parent / "template"
+ARCHIVES = json.loads((TEMPLATE.parent / "tests/archives.json").read_text("utf-8"))
 spec = importlib.util.spec_from_file_location("publish", TEMPLATE / ".github/scripts/publish.py")
 publish = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(publish)
@@ -136,8 +138,28 @@ class PublishTest(unittest.TestCase):
         self.upload({"romfs/a": "1"}, "a.zip")
         self.upload({"romfs/a": "1"}, "b.zip")
         self.assertEqual(self.go(), 1)
-        self.assertIn("more than one zip", self.issues[-1][1])
+        self.assertIn("more than one file", self.issues[-1][1])
         self.assertEqual(self.releases, {})
+
+    def test_7z_and_rar_are_published_as_zips(self):
+        for number, name in enumerate(("mod.7z", "mod.rar")):
+            with self.subTest(name):
+                (self.repo / name).write_bytes(base64.b64decode(ARCHIVES[name[4:]]))
+                self.assertEqual(self.go(), 0)
+                published, files = self.releases[f"v1.0.{number}"]
+                self.assertEqual(published, f"fox-trap-1.0.{number}.zip")
+                self.assertEqual(sorted(files), ["Trap/manifest.json", "Trap/romfs/nativeNX/é x.nro"])
+                self.assertEqual(json.loads(files["Trap/manifest.json"])["id"], "fox/trap")
+                self.assertNotIn(name, self.remote_files())
+        for name, content, expected in (
+            ("mod.7z", base64.b64decode(ARCHIVES["locked"]), "password"),
+            ("mod.rar", b"not a rar", "isn't a working rar"),
+        ):
+            with self.subTest(expected):
+                (self.repo / name).write_bytes(content)
+                self.assertEqual(self.go(), 1)
+                self.assertIn(expected, self.issues[-1][1])
+                self.assertNotIn(name, self.remote_files())
 
     def test_unclear_layout_is_published_without_a_manifest(self):
         self.upload({"A/romfs/x": "1", "B/romfs/x": "1"})

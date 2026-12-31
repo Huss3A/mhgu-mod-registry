@@ -19,7 +19,7 @@ export async function findRelease(repoPath: string, wantedAsset?: string) {
   if (!release) throw new Error("No stable release");
 
   const asset = pickAsset(release.assets, wantedAsset);
-  if (!asset) throw new Error(`Release ${release.tag_name} has no mod zip`);
+  if (!asset) throw new Error(`Release ${release.tag_name} has no zip, 7z or RAR file with the mod`);
 
   return { release, releases, asset };
 }
@@ -36,17 +36,17 @@ export async function downloadAsset(asset: Asset) {
     if (!expected) {
       throw new Error(`${asset.name} is too big to check and has no checksum`);
     }
-    return { zip: undefined, sha256: expected };
+    return { archive: undefined, sha256: expected };
   }
 
   const response = await fetch(asset.browser_download_url);
   if (!response.ok) {
     throw new Error(`Downloading ${asset.name} failed: ${response.status}`);
   }
-  const zip = Buffer.from(await response.arrayBuffer());
-  const sha256 = createHash("sha256").update(zip).digest("hex");
+  const archive = Buffer.from(await response.arrayBuffer());
+  const sha256 = createHash("sha256").update(archive).digest("hex");
   if (expected && expected !== sha256) {
     throw new Error(`${asset.name} doesn't match GitHub's checksum`);
   }
-  return { zip, sha256 };
+  return { archive, sha256 };
 }

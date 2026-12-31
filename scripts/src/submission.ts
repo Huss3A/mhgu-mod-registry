@@ -125,8 +125,8 @@ async function examine(issue: Issue, registry: RegistryEntry[]): Promise<Report>
 
   try {
     const { release, asset } = await findRelease(repo);
-    const { zip } = await downloadAsset(asset);
-    const manifest = zip && readManifest(zip, wantedId || undefined);
+    const { archive } = await downloadAsset(asset);
+    const manifest = archive && (await readManifest(archive, wantedId || undefined));
     const id = manifest?.id ?? (wantedId || repo.toLowerCase());
 
     if (!ID_PATTERN.test(id)) {
@@ -148,10 +148,10 @@ async function examine(issue: Issue, registry: RegistryEntry[]): Promise<Report>
       `Repo: https://github.com/${repo}`,
       `File: ${quote(asset.name)}`,
     );
-    if (!zip) {
+    if (!archive) {
       report.warnings.push("The file is too big to look inside, so check it by hand.");
     } else if (!manifest) {
-      report.warnings.push("There's no `manifest.json` in the zip, so mod managers will know less about it.");
+      report.warnings.push("There's no `manifest.json` in the file, so mod managers will know less about it.");
     }
 
     // Only fill in what the manifest leaves out, so later manifest changes still count.
