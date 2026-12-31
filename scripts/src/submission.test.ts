@@ -28,6 +28,8 @@ type Options = {
   waiting?: { number: number; body: string }[];
   earlier?: string[];
   repos?: string;
+  modules?: string[];
+  topics?: string[];
 };
 
 function issueBody(repoLink: string, playsOn = "Both") {
@@ -65,6 +67,7 @@ async function submit(command: "check" | "approve" | "find" | "look", options: O
     if (route === "GET /search/repositories") {
       const query = url.searchParams.get("q")!;
       const names = query === "topic:mhgu-mod archived:false" ? options.tagged
+        : query === "topic:mhgu-module archived:false" ? options.modules
         : query === '"Made with the MHGU mod template" in:readme archived:false' ? options.mentions
         : assert.fail(query);
       const items = (names ?? []).map((full_name) => ({ full_name, name: full_name.split("/")[1] }));
@@ -84,7 +87,7 @@ async function submit(command: "check" | "approve" | "find" | "look", options: O
     if (route === "GET /repos/Fox/empty/releases") return send([]);
     if (route === "GET /file.zip") return response.end(zipBytes);
     if (route === "GET /repos/Fox/trap") {
-      return send({ full_name: "Fox/trap", name: "trap", owner: { login: "Fox" },
+      return send({ full_name: "Fox/trap", name: "trap", owner: { login: "Fox" }, topics: options.topics ?? [],
         ...(options.template ? { template_repository: { full_name: options.template } } : {}) });
     }
     if (route === "GET /repos/Fox/trap/releases") {
@@ -212,6 +215,34 @@ describe("submissions", { concurrency: true }, () => {
     const listed = await submit("find", { tagged, registry: [{ id: "fox/trap", repo: "fox/Trap" }] });
     const refused = await submit("find", { tagged, earlier: ["https://github.com/fox/trap"] });
     assert.deepEqual([listed.opened, refused.opened], [[], []]);
+  });
+
+  test("an engine module is found by its own topic and listed as one", async () => {
+    const files = { "Trap/trap.dll": "x", "Trap/helper.dll": "x", "Trap/manifest.json": '{"id":"fox/trap","name":"Trap"}' };
+    const found = await submit("find", { modules: ["Fox/trap"], topics: ["mhgu-module"], files });
+    assert.equal(found.opened.length, 1);
+    assert.match(found.text, /Kind: engine module/);
+    assert.match(found.text, /run as programs/);
+    assert.doesNotMatch(found.text, /which category|where it plays/);
+
+    const entry = { id: "fox/trap", repo: "Fox/trap", kind: "module" };
+    const approved = await submit("approve", { body: found.opened[0].body, topics: ["mhgu-module"], files });
+    assert.deepEqual(approved.files, { "registry/fox--trap.json": entry });
+    // The file decides, so the form and the other topic work too.
+    const sent = await submit("approve", { topics: ["mhgu-mod"], files });
+    assert.deepEqual(sent.files, { "registry/fox--trap.json": entry });
+    const both = await submit("find", { tagged: ["Fox/trap"], modules: ["Fox/trap"], files });
+    assert.equal(both.opened.length, 1);
+  });
+
+  test("a normal mod isn't taken for an engine module", async () => {
+    const wrongTopic = await submit("find", { modules: ["Fox/trap"], topics: ["mhgu-module"] });
+    assert.deepEqual(wrongTopic.opened, []);
+    const explained = await submit("check", { topics: ["mhgu-module"], files: { "Trap/other.dll": "x" } });
+    assert.match(explained.text, /isn't an engine module/);
+    const mixed = await submit("approve", { files: { "romfs/a": "1", "trap.dll": "x" } });
+    assert.match(mixed.text, /contains a program for PC: `trap\.dll`/);
+    assert.equal("kind" in (mixed.files["registry/fox--trap.json"] as object), false);
   });
 
   test("looking by hand lists new mods, but only puts up the ones that are named", async () => {

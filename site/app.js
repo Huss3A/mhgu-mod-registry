@@ -1,7 +1,7 @@
 const CATEGORIES = {
   frameworks: "Frameworks", ui: "Interface", qol: "Quality of life", gameplay: "Gameplay",
   quests: "Quests", weapons: "Weapons", monsters: "Monsters", follower: "Palicoes",
-  textures: "Textures", skins: "Skins", music: "Music", bugfixes: "Bug fixes", "": "Other",
+  textures: "Textures", skins: "Skins", music: "Music", bugfixes: "Bug fixes", module: "Engine modules", "": "Other",
 };
 const TARGETS = { game: "Switch and emulators", recomp: "PC recomp" };
 const FORGE = "fexty12573/forge";
@@ -86,6 +86,8 @@ function entry(mod) {
     el("h3", { textContent: mod.name }),
     el("p", { className: "soft", textContent: `by ${mod.authors.join(", ")}` }),
     el("p", { className: "about", textContent: mod.description }),
+    category === "module" ? el("p", { className: "needs" }, el("b", { textContent: "Engine module:" }),
+      " goes in the engine_modules folder, not with your mods. It runs as a program on your PC, so only use it if you trust its creator.") : null,
     relations("Needs", mod.requires),
     relations("Doesn't work with", mod.conflicts),
     mod.hasManifest ? null : el("p", { className: "needs", textContent: "Check its GitHub page for what it needs." }),
@@ -204,7 +206,8 @@ $("new").addEventListener("submit", (event) => {
 try {
   const response = await fetch("mods.json");
   if (!response.ok) throw new Error(response.status);
-  mods = (await response.json()).mods;
+  const list = await response.json();
+  mods = [...list.mods, ...(list.modules ?? []).map((module) => ({ ...module, category: "module" }))];
   const used = Object.keys(CATEGORIES).filter((key) => mods.some((mod) => categoryOf(mod) === key));
   $("category").append(...used.map((key) => new Option(CATEGORIES[key], key || "other")));
   render();

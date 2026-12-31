@@ -9,6 +9,8 @@ export const REPO_PATTERN = /^[\w.-]+\/[\w.-]+$/;
 export type RegistryEntry = {
   id: string;
   repo: string;
+  // An engine module for the PC recomp. Everything else is a mod.
+  kind?: "module";
   asset?: string;
   name?: string;
   category?: string;

@@ -2,7 +2,7 @@
 //   check:   looks at the mod and comments what it found
 //   approve: checks again, adds the mod to the registry and closes the issue
 //   find:    opens such an issue for each new repo that was made from our
-//            template or has the "mhgu-mod" topic
+//            template or has the "mhgu-mod" or "mhgu-module" topic
 //   look:    lists those repos, and only opens issues for the ones named in REPOS
 
 import { promises as fsp } from "node:fs";
@@ -11,6 +11,7 @@ import path from "node:path";
 import { parseIssue } from "@github/issue-parser";
 
 import { ID_PATTERN, normalizeId, readManifest } from "./manifest.ts";
+import { inspectLibraries } from "./modules.ts";
 import { getOctokit } from "./octokit.ts";
 import {
   readRegistry,
@@ -25,7 +26,8 @@ const FORM_PATH = path.join(ROOT, ".github/ISSUE_TEMPLATE/submit-mod.yml");
 const UPDATE_WORKFLOW = "update-list.yml";
 const REPORT_MARK = "<!-- mod-report -->";
 const BOT = "github-actions[bot]";
-const TOPIC = "mhgu-mod";
+const MOD_TOPIC = "mhgu-mod";
+const MODULE_TOPIC = "mhgu-module";
 // Must match the sentence that template/.github/scripts/publish.py puts in READMEs.
 const TEMPLATE_SENTENCE = "Made with the MHGU mod template";
 // Keeps a flood of tagged repos from filling the queue. The rest follow in later runs.
@@ -128,10 +130,23 @@ async function examine(issue: Issue, registry: RegistryEntry[]): Promise<Report>
     const { release, asset } = await findRelease(repo);
     const { archive } = await downloadAsset(asset);
     const manifest = archive && (await readManifest(archive, wantedId || undefined));
+    const topics = repository.topics ?? [];
+    const { libraries, isModule } = archive
+      ? await inspectLibraries(archive)
+      : { libraries: [], isModule: topics.includes(MODULE_TOPIC) };
     const id = manifest?.id ?? (wantedId || repo.toLowerCase());
 
     if (!ID_PATTERN.test(id)) {
       report.errors.push(`The mod ID ${quote(id)} should look like \`author/mod-name\`.`);
+    }
+    if (isModule) {
+      report.warnings.push("Engine modules run as programs on people's PCs. Only approve it if you trust its creator or have read its code.");
+    } else if (topics.includes(MODULE_TOPIC) && !topics.includes(MOD_TOPIC)) {
+      report.errors.push(
+        `It has the ${quote(MODULE_TOPIC)} topic, but the file isn't an engine module. A module is a folder with a \`.dll\` or \`.so\` of the same name in it, like \`visuals/visuals.dll\`. For a normal mod, use the ${quote(MOD_TOPIC)} topic.`,
+      );
+    } else if (libraries.length > 0) {
+      report.warnings.push(`It contains a program for PC: ${quote(libraries[0])}. Check why a mod needs it.`);
     }
     if (registry.some((entry) => entry.id === id)) {
       report.errors.push(
@@ -145,6 +160,7 @@ async function examine(issue: Issue, registry: RegistryEntry[]): Promise<Report>
 
     report.facts.push(
       `Mod: ${quote(manifest?.name ?? repository.name)}, version ${quote(manifest?.version ?? release.tag_name)}`,
+      `Kind: ${isModule ? "engine module for the PC recomp" : "mod"}`,
       `ID: ${quote(id)}`,
       `Repo: https://github.com/${repo}`,
       `File: ${quote(asset.name)}`,
@@ -156,20 +172,21 @@ async function examine(issue: Issue, registry: RegistryEntry[]): Promise<Report>
     }
 
     // Only fill in what the manifest leaves out, so later manifest changes still count.
-    const category = CATEGORIES[chosen(form.category)[0]];
-    const targets = TARGETS[chosen(form.targets)[0]] ?? [];
+    const category = isModule ? undefined : CATEGORIES[chosen(form.category)[0]];
+    const targets = isModule ? [] : TARGETS[chosen(form.targets)[0]] ?? [];
     report.entry = {
       id,
       repo,
+      ...(isModule ? { kind: "module" as const } : {}),
       ...(manifest?.name ? {} : { name: repository.name }),
       ...(manifest?.category || !category ? {} : { category }),
       ...(manifest?.targets || !targets.length ? {} : { targets }),
     };
     // The form asks for these, but a tagged repo may not say.
-    if (!manifest?.category && !category) {
+    if (!isModule && !manifest?.category && !category) {
       report.warnings.push("It doesn't say which category it belongs to.");
     }
-    if (!manifest?.targets && !targets.length) {
+    if (!isModule && !manifest?.targets && !targets.length) {
       report.warnings.push("It doesn't say where it plays, so it will show up for every platform.");
     }
   } catch (error) {
@@ -179,7 +196,7 @@ async function examine(issue: Issue, registry: RegistryEntry[]): Promise<Report>
   }
 
   if (issue.user.login === BOT) {
-    report.facts.push(`Found by itself: it was made from our template, or its owner added the ${quote(TOPIC)} topic`);
+    report.facts.push(`Found by itself: it was made from our template, or its owner added the ${quote(MOD_TOPIC)} or ${quote(MODULE_TOPIC)} topic`);
   } else if (repository.owner.login.toLowerCase() !== issue.user.login.toLowerCase()) {
     report.warnings.push(
       `Sent by ${quote(issue.user.login)}, but the repo belongs to ${quote(repository.owner.login)}. Make sure its owner agrees.`,
@@ -314,7 +331,7 @@ async function isFromTemplate(repoPath: string) {
 async function findNew(registry: RegistryEntry[], wanted?: string[]) {
   const octokit = getOctokit();
   const [owner, repo] = process.env.GITHUB_REPOSITORY!.split("/");
-  const tagged = await search(`topic:${TOPIC}`);
+  const tagged = [...(await search(`topic:${MOD_TOPIC}`)), ...(await search(`topic:${MODULE_TOPIC}`))];
   const fromTemplate = await search(`"${TEMPLATE_SENTENCE}" in:readme`);
   const issues = await octokit.paginate(octokit.rest.issues.listForRepo, {
     owner,

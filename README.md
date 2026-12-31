@@ -7,6 +7,7 @@ Mods stay in their creators' own GitHub repos. This repo only holds one small fi
 - **No repo yet:** use "Share a mod" on the [site](https://huss3a.github.io/mhgu-mod-registry/#share). It starts you off with the [template](https://github.com/Huss3A/mhgu-mod-template), and your mod is put up for approval by itself once it's published.
 - **Already on GitHub:** [send your repo's link](https://github.com/Huss3A/mhgu-mod-registry/issues/new?template=submit-mod.yml). It needs a published release with the mod as a `.zip`, `.7z` or `.rar`.
 - **Or let it be found:** add the [topic](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/classifying-your-repository-with-topics) `mhgu-mod` to your repo. Once it has a release with a readable mod file, it's put up for approval by itself.
+- **Engine modules** for the PC recomp work the same way, with the topic `mhgu-module`. The file needs a folder with a `.dll` or `.so` of the same name in it, like `visuals/visuals.dll`.
 
 You do this once. New releases are picked up within about an hour.
 
@@ -23,9 +24,11 @@ PNG, JPG, WebP and GIF work, up to 15 MB each. Without that folder, the pictures
 - Files over 60 MB are listed, but not looked into.
 
 ## How it works
-1. A "Submit a mod" issue is checked automatically, and the result is posted as a comment. Every hour, the same is done for new repos that were made from the template or have the `mhgu-mod` topic.
+1. A "Submit a mod" issue is checked automatically, and the result is posted as a comment. Every hour, the same is done for new repos that were made from the template or have the `mhgu-mod` or `mhgu-module` topic.
 2. A maintainer adds the `approved` label. The mod is added to `registry/` and the issue closes. Closing the issue without the label turns the mod down, and it won't be brought up again by itself.
 3. Every hour, the latest release of each mod is read and the site is rebuilt. If a mod's release breaks, its last good version stays listed.
+
+In `mods.json`, engine modules are under `modules`, apart from `mods`, because they belong in a different folder.
 
 To see what's new without waiting, run "Look for mods" in the Actions tab. It lists new mods on the run's page, and only puts the ones you name up for approval.
 

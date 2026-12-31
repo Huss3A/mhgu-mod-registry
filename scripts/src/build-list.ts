@@ -119,7 +119,8 @@ async function buildEntry(
     description: manifest?.description ?? inspected.description ?? "",
     version: manifest?.version ?? release.tag_name.replace(/^v(?=\d)/i, ""),
     category: entry.category ?? manifest?.category ?? "",
-    targets: entry.targets ?? manifest?.targets ?? [],
+    // Only the PC recomp can load engine modules.
+    targets: entry.kind === "module" ? ["recomp"] : (entry.targets ?? manifest?.targets ?? []),
     requires: manifest?.requires ?? {},
     conflicts: manifest?.conflicts ?? {},
     load: manifest?.load ?? { after: [], before: [] },
@@ -158,7 +159,8 @@ async function run() {
   await fsp.mkdir(outputDirectory, { recursive: true });
 
   const registry = await readRegistry(path.resolve(values.registryDirectory));
-  const previous = await readJson<{ mods: ListEntry[] }>(listPath, { mods: [] });
+  const previous = await readJson<{ mods: ListEntry[]; modules?: ListEntry[] }>(listPath, { mods: [] });
+  const previousMods = [...previous.mods, ...(previous.modules ?? [])];
   const cache = await readJson<Cache>(cachePath, {});
   const nextCache: Cache = {};
   const picturesPath = path.join(outputDirectory, "pictures.json");
@@ -176,7 +178,7 @@ async function run() {
         if (result.note) problems.push(`${id}: ${result.note}`);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        const lastGood = previous.mods.find((mod) => mod.id === id);
+        const lastGood = previousMods.find((mod) => mod.id === id);
         if (lastGood) mods.push({ ...lastGood, pictures: lastGood.pictures ?? [] });
         problems.push(
           `${id}: ${message} (${lastGood ? `kept ${lastGood.version}` : "not listed"})`,
@@ -205,9 +207,17 @@ async function run() {
     }
   }
 
+  // Modules are kept apart, so a mod manager that doesn't know about them can't install one as a mod.
+  const moduleIds = new Set(registry.filter(({ kind }) => kind === "module").map(({ id }) => id));
+  const content = {
+    schema: SCHEMA_VERSION,
+    generatedAt: new Date().toISOString(),
+    mods: mods.filter(({ id }) => !moduleIds.has(id)),
+    modules: mods.filter(({ id }) => moduleIds.has(id)),
+  };
   await fsp.writeFile(
     listPath,
-    `${JSON.stringify({ schema: SCHEMA_VERSION, generatedAt: new Date().toISOString(), mods }, null, 2)}\n`,
+    `${JSON.stringify(content, null, 2)}\n`,
   );
   await fsp.writeFile(cachePath, JSON.stringify(nextCache));
   await fsp.writeFile(

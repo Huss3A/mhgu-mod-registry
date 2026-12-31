@@ -1,6 +1,6 @@
 name: Find new mods
 
-# Puts repos made from the template, or with the "mhgu-mod" topic, up for approval, as if their owner had filled in the form.
+# Puts repos made from the template, or with the "mhgu-mod" or "mhgu-module" topic, up for approval, as if their owner had filled in the form.
 on:
   schedule:
     - cron: "47 * * * *"
