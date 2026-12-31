@@ -1,0 +1,29 @@
+{
+  "name": "mhgu-mod-registry-scripts",
+  "version": "1.0.0",
+  "description": "Builds the MHGU mod list and checks submissions",
+  "license": "CC-BY-NC-4.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "node --test \"src/*.test.ts\"",
+    "build-list": "node src/build-list.ts --registryDirectory ../registry --outputDirectory ../output",
+    "build-site": "node -e \"const{cpSync}=require('fs');cpSync('../site','../output',{recursive:true});cpSync('../config.json','../output/config.json')\"",
+    "submission": "node src/submission.ts"
+  },
+  "dependencies": {
+    "@github/issue-parser": "^2.0.0",
+    "@octokit/core": "^7.0.8",
+    "@octokit/plugin-paginate-rest": "^16.0.0",
+    "@octokit/plugin-rest-endpoint-methods": "^18.0.0",
+    "@octokit/plugin-retry": "^8.1.1",
+    "@octokit/plugin-throttling": "^11.0.5",
+    "@types/commonmark": "^0.27.10",
+    "@types/node": "^26.6.5",
+    "adm-zip": "^0.6.1",
+    "commonmark": "^0.31.2",
+    "htmlparser2": "^12.0.0",
+    "sharp": "^0.35.5",
+    "typescript": "^7.0.2"
+  }
+}

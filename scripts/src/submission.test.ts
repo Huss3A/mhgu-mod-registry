@@ -1,0 +1,191 @@
+// Runs submission.ts as GitHub would, against a small stand-in for GitHub's API.
+
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promises as fsp } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { describe, test } from "node:test";
+import { promisify } from "node:util";
+
+import AdmZip from "adm-zip";
+
+import { parseRepo } from "./submission.ts";
+
+type Options = {
+  files?: Record<string, string>;
+  repoLink?: string;
+  sender?: string;
+  labels?: string[];
+  registry?: object[];
+};
+
+function issueBody(repoLink: string) {
+  return [
+    "### GitHub link", repoLink,
+    "### Category", "Quality of life",
+    "### Plays on", "PC recomp, Switch and emulators",
+    "### Mod ID", "_No response_",
+    "### Before you send it",
+    "- [x] I made this mod, or its creator agreed to have it listed.\n- [x] It contains no game files or console keys.",
+  ].join("\n\n");
+}
+
+async function submit(command: "check" | "approve", options: Options = {}) {
+  const zip = new AdmZip();
+  for (const [name, content] of Object.entries(options.files ?? { "romfs/a": "1" })) {
+    zip.addFile(name, Buffer.from(content));
+  }
+  const zipBytes = zip.toBuffer();
+  const labels = new Set(options.labels ?? []);
+  const state = { comments: [] as string[], files: {} as Record<string, unknown>, closed: false, dispatched: "" };
+
+  const server = createServer(async (request, response) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk as Buffer);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
+    const url = new URL(request.url!, "http://x");
+    const route = `${request.method} ${decodeURIComponent(url.pathname)}`;
+    const send = (data: unknown, status = 200) => {
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(JSON.stringify(data));
+    };
+    const { port } = server.address() as AddressInfo;
+
+    if (route === "GET /file.zip") return response.end(zipBytes);
+    if (route === "GET /repos/Fox/trap") {
+      return send({ full_name: "Fox/trap", name: "trap", owner: { login: "Fox" } });
+    }
+    if (route === "GET /repos/Fox/trap/releases") {
+      return send([{ tag_name: "v1.0.0", draft: false, prerelease: false, assets: [
+        { name: "trap.zip", size: zipBytes.length, browser_download_url: `http://127.0.0.1:${port}/file.zip` },
+      ] }]);
+    }
+    if (route === "GET /repos/me/list") return send({ default_branch: "main" });
+    if (route === "GET /repos/me/list/labels") return send([{ name: "approved" }]);
+    if (route === "POST /repos/me/list/labels") return send({}, 201);
+    if (route === "GET /repos/me/list/issues/7/labels") return send([...labels].map((name) => ({ name })));
+    if (route === "POST /repos/me/list/issues/7/labels") {
+      body.labels.forEach((name: string) => labels.add(name));
+      return send([]);
+    }
+    if (route.startsWith("DELETE /repos/me/list/issues/7/labels/")) {
+      labels.delete(route.split("/labels/")[1]);
+      return send([]);
+    }
+    if (route === "GET /repos/me/list/issues/7/comments") return send([]);
+    if (route === "POST /repos/me/list/issues/7/comments") {
+      state.comments.push(body.body);
+      return send({ id: 1 }, 201);
+    }
+    if (route === "PATCH /repos/me/list/issues/7") {
+      state.closed = body.state === "closed";
+      return send({});
+    }
+    if (route.startsWith("PUT /repos/me/list/contents/")) {
+      state.files[route.split("/contents/")[1]] = JSON.parse(Buffer.from(body.content, "base64").toString());
+      return send({}, 201);
+    }
+    if (route.startsWith("POST /repos/me/list/actions/workflows/")) {
+      state.dispatched = `${route.split("/")[6]} ${body.ref}`;
+      return send({});
+    }
+    send({ message: "Not Found" }, 404);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+
+  const folder = await fsp.mkdtemp(path.join(os.tmpdir(), "submission-"));
+  try {
+    const event = path.join(folder, "event.json");
+    await fsp.writeFile(event, JSON.stringify({ issue: {
+      number: 7,
+      title: "[Mod] Trap",
+      body: issueBody(options.repoLink ?? "https://github.com/fox/trap/releases".replace("fox", "Fox")),
+      user: { login: options.sender ?? "fox" },
+    } }));
+    await fsp.mkdir(path.join(folder, "registry"));
+    for (const [index, entry] of (options.registry ?? []).entries()) {
+      await fsp.writeFile(path.join(folder, "registry", `${index}.json`), JSON.stringify(entry));
+    }
+    await promisify(execFile)(process.execPath, [path.join(import.meta.dirname, "submission.ts"), command], {
+      env: {
+        ...process.env,
+        GH_TOKEN: "test",
+        GITHUB_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+        GITHUB_REPOSITORY: "me/list",
+        GITHUB_EVENT_PATH: event,
+        REGISTRY_DIRECTORY: path.join(folder, "registry"),
+      },
+    });
+  } finally {
+    server.close();
+    await fsp.rm(folder, { recursive: true, force: true });
+  }
+  return { ...state, labels: [...labels], text: state.comments.join("\n") };
+}
+
+test("understands different ways to write a repo link", () => {
+  for (const link of ["https://github.com/Fox/trap", "github.com/Fox/trap.git", "Fox/trap", " https://www.github.com/Fox/trap/releases/tag/v1?x=1 "]) {
+    assert.equal(parseRepo(link), "Fox/trap");
+  }
+  assert.equal(parseRepo("my mod"), undefined);
+  assert.equal(parseRepo("https://example.com/Fox/trap"), undefined);
+});
+
+describe("submissions", { concurrency: true }, () => {
+  test("a good mod is marked ready, but isn't listed yet", async () => {
+    const result = await submit("check", { labels: ["needs a fix"] });
+    assert.match(result.text, /Looks good/);
+    assert.deepEqual(result.labels, ["ready for review"]);
+    assert.deepEqual(result.files, {});
+    assert.equal(result.closed, false);
+  });
+
+  test("approval lists the mod, closes the issue and updates the site", async () => {
+    const result = await submit("approve", { labels: ["approved"] });
+    assert.deepEqual(result.files, {
+      "registry/fox--trap.json": { id: "fox/trap", repo: "Fox/trap", name: "trap", category: "qol", targets: ["recomp", "game"] },
+    });
+    assert.equal(result.closed, true);
+    assert.equal(result.dispatched, "update-list.yml main");
+  });
+
+  test("the manifest wins over the form", async () => {
+    const manifest = { id: "fox/super-trap", name: "Super Trap", category: "weapons", targets: ["game"] };
+    const result = await submit("approve", { files: { "manifest.json": JSON.stringify(manifest) } });
+    assert.deepEqual(result.files, {
+      "registry/fox--super-trap.json": { id: "fox/super-trap", repo: "Fox/trap" },
+    });
+  });
+
+  test("approval is refused if the mod has a problem", async () => {
+    const result = await submit("approve", { labels: ["approved"], files: { "game.xci": "" } });
+    assert.match(result.text, /game file/);
+    assert.deepEqual(result.labels, ["needs a fix"]);
+    assert.deepEqual(result.files, {});
+    assert.equal(result.closed, false);
+  });
+
+  test("another mod's ID can't be taken", async () => {
+    const result = await submit("check", {
+      files: { "manifest.json": '{"id":"kat/late-join"}' },
+      registry: [{ id: "kat/late-join", repo: "Huss3A/MHGU-LateJoin" }],
+    });
+    assert.match(result.text, /already used by another mod/);
+  });
+
+  test("wrong links are explained", async () => {
+    assert.match((await submit("check", { repoLink: "https://github.com/Fox/nope" })).text, /Couldn't find/);
+  });
+
+  test("someone else's mod is pointed out, and names can't ping people", async () => {
+    const result = await submit("check", {
+      sender: "stranger",
+      files: { "manifest.json": '{"id":"fox/trap","name":"`@everyone` [x](http://y)"}' },
+    });
+    assert.match(result.text, /Sent by `stranger`, but the repo belongs to `Fox`/);
+    assert.match(result.text, /Mod: ` @everyone  \[x\]\(http:\/\/y\)`/);
+  });
+});

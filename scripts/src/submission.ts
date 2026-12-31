@@ -1,0 +1,289 @@
+// Handles "submit a mod" issues.
+//   check:   looks at the mod and comments what it found
+//   approve: checks again, adds the mod to the registry and closes the issue
+
+import { promises as fsp } from "node:fs";
+import path from "node:path";
+
+import { parseIssue } from "@github/issue-parser";
+
+import { ID_PATTERN, normalizeId, readManifest } from "./manifest.ts";
+import { getOctokit } from "./octokit.ts";
+import {
+  readRegistry,
+  registryFileName,
+  REPO_PATTERN,
+  type RegistryEntry,
+} from "./registry.ts";
+import { downloadAsset, findRelease } from "./release.ts";
+
+const ROOT = path.resolve(import.meta.dirname, "../..");
+const FORM_PATH = path.join(ROOT, ".github/ISSUE_TEMPLATE/submit-mod.yml");
+const UPDATE_WORKFLOW = "update-list.yml";
+const REPORT_MARK = "<!-- mod-report -->";
+const BOT = "github-actions[bot]";
+
+const LABELS = {
+  ready: { name: "ready for review", color: "1d76db" },
+  problem: { name: "needs a fix", color: "d93f0b" },
+  approved: { name: "approved", color: "0e8a16" },
+};
+
+// Must match the options in submit-mod.yml.
+const CATEGORIES: Record<string, string> = {
+  Frameworks: "frameworks",
+  Interface: "ui",
+  "Quality of life": "qol",
+  Gameplay: "gameplay",
+  Quests: "quests",
+  Weapons: "weapons",
+  Monsters: "monsters",
+  Palicoes: "follower",
+  Textures: "textures",
+  Skins: "skins",
+  Music: "music",
+  "Bug fixes": "bugfixes",
+};
+const TARGETS: Record<string, string> = {
+  "PC recomp": "recomp",
+  "Switch and emulators": "game",
+};
+
+type Issue = {
+  number: number;
+  title: string;
+  body: string | null;
+  user: { login: string };
+};
+
+type Report = {
+  entry?: RegistryEntry;
+  facts: string[];
+  errors: string[];
+  warnings: string[];
+};
+
+function chosen(value: unknown) {
+  return Array.isArray(value) ? value.filter((item) => item !== "None") : [];
+}
+
+function typed(value: unknown) {
+  return typeof value === "string" && value !== "_No response_" ? value.trim() : "";
+}
+
+export function parseRepo(value: string) {
+  const repo = value
+    .trim()
+    .replace(/^(https?:\/\/)?(www\.)?github\.com\//i, "")
+    .split(/[?#]/)[0]
+    .split("/")
+    .slice(0, 2)
+    .join("/")
+    .replace(/\.git$/, "");
+  return REPO_PATTERN.test(repo) ? repo : undefined;
+}
+
+// Text from a mod or a form, made safe to show in a comment: no markup, links or @mentions.
+function quote(value: string) {
+  return `\`${value.replace(/[`\r\n]+/g, " ").slice(0, 200) || " "}\``;
+}
+
+async function examine(issue: Issue, registry: RegistryEntry[]): Promise<Report> {
+  const report: Report = { facts: [], errors: [], warnings: [] };
+  const form = parseIssue(issue.body ?? "", await fsp.readFile(FORM_PATH, "utf8"));
+
+  const givenRepo = parseRepo(typed(form.repo));
+  if (!givenRepo) {
+    report.errors.push("The GitHub link should look like `https://github.com/you/your-mod`.");
+    return report;
+  }
+
+  let repository;
+  try {
+    const [owner, repo] = givenRepo.split("/");
+    ({ data: repository } = await getOctokit().rest.repos.get({
+      owner,
+      repo,
+      request: { retries: 0 },
+    }));
+  } catch (error) {
+    if ((error as { status?: number }).status !== 404) throw error;
+    report.errors.push(`Couldn't find ${quote(givenRepo)}. Check the link, and that the repo is public.`);
+    return report;
+  }
+  const repo = repository.full_name;
+
+  const taken = registry.find((entry) => entry.repo.toLowerCase() === repo.toLowerCase());
+  const wantedId = normalizeId(typed(form.id));
+
+  try {
+    const { release, asset } = await findRelease(repo);
+    const { zip } = await downloadAsset(asset);
+    const manifest = zip && readManifest(zip, wantedId || undefined);
+    const id = manifest?.id ?? (wantedId || repo.toLowerCase());
+
+    if (!ID_PATTERN.test(id)) {
+      report.errors.push(`The mod ID ${quote(id)} should look like \`author/mod-name\`.`);
+    }
+    if (registry.some((entry) => entry.id === id)) {
+      report.errors.push(
+        taken?.id === id
+          ? "This mod is already listed. New versions show up by themselves."
+          : `The mod ID ${quote(id)} is already used by another mod.`,
+      );
+    } else if (taken) {
+      report.warnings.push(`This repo already has another mod listed: ${quote(taken.id)}.`);
+    }
+
+    report.facts.push(
+      `Mod: ${quote(manifest?.name ?? repository.name)}, version ${quote(manifest?.version ?? release.tag_name)}`,
+      `ID: ${quote(id)}`,
+      `Repo: https://github.com/${repo}`,
+      `File: ${quote(asset.name)}`,
+    );
+    if (!zip) {
+      report.warnings.push("The file is too big to look inside, so check it by hand.");
+    } else if (!manifest) {
+      report.warnings.push("There's no `manifest.json` in the zip, so mod managers will know less about it.");
+    }
+
+    // Only fill in what the manifest leaves out, so later manifest changes still count.
+    const category = CATEGORIES[chosen(form.category)[0]];
+    const targets = chosen(form.targets).map((name) => TARGETS[name]).filter(Boolean);
+    report.entry = {
+      id,
+      repo,
+      ...(manifest?.name ? {} : { name: repository.name }),
+      ...(manifest?.category || !category ? {} : { category }),
+      ...(manifest?.targets || !targets.length ? {} : { targets }),
+    };
+  } catch (error) {
+    if ((error as { status?: number }).status) throw error;
+    const reason = error instanceof Error ? error.message : String(error);
+    report.errors.push(`${quote(reason)}`);
+  }
+
+  if (repository.owner.login.toLowerCase() !== issue.user.login.toLowerCase()) {
+    report.warnings.push(
+      `Sent by ${quote(issue.user.login)}, but the repo belongs to ${quote(repository.owner.login)}. Make sure its owner agrees.`,
+    );
+  }
+  return report;
+}
+
+function describe(report: Report) {
+  const list = (title: string, lines: string[]) =>
+    lines.length ? `**${title}**\n${lines.map((line) => `- ${line}`).join("\n")}\n` : "";
+  return [
+    REPORT_MARK,
+    report.errors.length
+      ? "### Something needs fixing\nEdit this issue, or publish a fixed version and comment `check again`.\n"
+      : "### Looks good\nA maintainer will take a look before it's listed.\n",
+    list("To fix", report.errors),
+    list("Worth checking", report.warnings),
+    list("What was found", report.facts),
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function api(issue: Issue) {
+  const [owner, repo] = process.env.GITHUB_REPOSITORY!.split("/");
+  const { rest } = getOctokit();
+  const here = { owner, repo };
+  const thisIssue = { ...here, issue_number: issue.number };
+
+  return {
+    async comment(body: string) {
+      const { data: comments } = await rest.issues.listComments({ ...thisIssue, per_page: 100 });
+      const previous = comments.find(
+        (comment) => comment.user?.login === BOT && comment.body?.includes(REPORT_MARK),
+      );
+      if (previous) {
+        await rest.issues.updateComment({ ...here, comment_id: previous.id, body });
+      } else {
+        await rest.issues.createComment({ ...thisIssue, body });
+      }
+    },
+
+    // Also creates the labels the first time, so there is nothing to set up by hand.
+    async label(wanted: string, unwanted: string[]) {
+      const { data: existing } = await rest.issues.listLabelsForRepo({ ...here, per_page: 100 });
+      for (const label of Object.values(LABELS)) {
+        if (!existing.some(({ name }) => name === label.name)) {
+          await rest.issues.createLabel({ ...here, ...label });
+        }
+      }
+      const { data: current } = await rest.issues.listLabelsOnIssue(thisIssue);
+      for (const name of unwanted) {
+        if (current.some((label) => label.name === name)) {
+          await rest.issues.removeLabel({ ...thisIssue, name });
+        }
+      }
+      await rest.issues.addLabels({ ...thisIssue, labels: [wanted] });
+    },
+
+    async addToRegistry(entry: RegistryEntry) {
+      await rest.repos.createOrUpdateFileContents({
+        ...here,
+        path: `registry/${registryFileName(entry.id)}`,
+        message: `Add ${entry.id} (#${issue.number})`,
+        content: Buffer.from(`${JSON.stringify(entry, null, 2)}\n`).toString("base64"),
+      });
+    },
+
+    async finish() {
+      await rest.issues.createComment({
+        ...thisIssue,
+        body: "Approved. It will show up on the site in a few minutes, and new versions will follow by themselves.",
+      });
+      await rest.issues.update({ ...thisIssue, state: "closed", state_reason: "completed" });
+      // Commits made by a workflow don't start other workflows, so ask for the update directly.
+      const { data } = await rest.repos.get(here);
+      await rest.actions.createWorkflowDispatch({
+        ...here,
+        workflow_id: UPDATE_WORKFLOW,
+        ref: data.default_branch,
+      });
+    },
+  };
+}
+
+async function run() {
+  const command = process.argv[2];
+  if (command !== "check" && command !== "approve") {
+    throw new Error("Usage: node src/submission.ts <check|approve>");
+  }
+
+  // The event holds the issue as it was when the label was added, so an edit
+  // made right after approval can't swap in a different mod.
+  const event = JSON.parse(await fsp.readFile(process.env.GITHUB_EVENT_PATH!, "utf8"));
+  const issue: Issue = event.issue;
+  const github = api(issue);
+
+  const registryDirectory = process.env.REGISTRY_DIRECTORY ?? path.join(ROOT, "registry");
+  const report = await examine(issue, await readRegistry(registryDirectory));
+  await github.comment(describe(report));
+
+  if (report.errors.length > 0 || !report.entry) {
+    await github.label(LABELS.problem.name, [LABELS.ready.name, LABELS.approved.name]);
+    console.log("Not ready:", report.errors);
+    return;
+  }
+  if (command === "check") {
+    // Anything approved before this check may have changed since.
+    await github.label(LABELS.ready.name, [LABELS.problem.name, LABELS.approved.name]);
+    console.log("Ready:", report.entry);
+    return;
+  }
+  await github.addToRegistry(report.entry);
+  await github.finish();
+  console.log("Added:", report.entry);
+}
+
+if (import.meta.main) {
+  run().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}

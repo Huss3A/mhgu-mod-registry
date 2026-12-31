@@ -1,0 +1,47 @@
+# MHGU mod registry
+
+The list behind the [MHGU mod site](https://huss3a.github.io/mhgu-mod-registry/): mods for **Monster Hunter Generations Ultimate**.
+Mods stay in their creators' own GitHub repos. This repo only holds one small file per mod, and builds the site and a `mods.json` that mod managers can read.
+
+## Get your mod listed
+- **No repo yet:** use "Share a mod" on the [site](https://huss3a.github.io/mhgu-mod-registry/#share). It starts you off with the [template](https://github.com/Huss3A/mhgu-mod-template).
+- **Already on GitHub:** [send your repo's link](https://github.com/Huss3A/mhgu-mod-registry/issues/new?template=submit-mod.yml). It needs a published release with the mod's `.zip`.
+
+You do this once. New releases are picked up within about an hour.
+
+A `manifest.json` in the zip ([dreamSort format](https://github.com/RTHKKona/dreamSort/blob/main/MANIFEST.md)) is recommended: name, version, category and requirements are read from it.
+
+## Known limits
+- Only `.zip` files are read, and only JSON manifests. Pre-releases are ignored.
+- One file per mod. If a release has separate files per platform, one is picked.
+- Files over 60 MB are listed, but not looked into.
+
+## How it works
+1. A "Submit a mod" issue is checked automatically, and the result is posted as a comment.
+2. A maintainer adds the `approved` label. The mod is added to `registry/` and the issue closes.
+3. Every hour, the latest release of each mod is read and the site is rebuilt. If a mod's release breaks, its last good version stays listed.
+
+| Folder | What |
+|---|---|
+| `registry/` | One file per listed mod: its ID and repo. Delete a file to remove the mod |
+| `site/` | The website |
+| `scripts/` | Builds `mods.json` and checks submissions |
+| `template/` | Source of the template repo |
+| `config.json` | The repos the site links to |
+
+## Build
+Needs Node 22.18 or newer, and Python 3 for the template's test.
+
+    cd scripts
+    npm ci
+    npm run build-list
+    npm run build-site
+    npm test
+    python ../tests/test_publish.py
+
+The finished site is in `output/`. Set `GH_TOKEN` to go past GitHub's 60 requests an hour.
+
+## License
+Copyright (c) 2026 Huss3A. [CC BY-NC 4.0](LICENSE): use, change and share it, give credit to Huss3A, don't sell it.
+Parts of `scripts/` come from the [Outer Wilds Mod Database](https://github.com/ow-mods/ow-mod-db) and keep its MIT license ([LICENSE-OuterWildsModDB-MIT.txt](LICENSE-OuterWildsModDB-MIT.txt)).
+Listed mods belong to their creators. No game data is included. Not affiliated with Capcom.

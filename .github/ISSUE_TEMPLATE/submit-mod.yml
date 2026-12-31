@@ -1,0 +1,58 @@
+name: Submit a mod
+description: Ask for your mod to be listed on the site.
+title: "[Mod] "
+body:
+  - type: input
+    id: repo
+    attributes:
+      label: GitHub link
+      description: The page of your mod's repo. It needs a published release with your mod's zip.
+      placeholder: https://github.com/you/your-mod
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      # These names must match CATEGORIES in scripts/src/submission.ts.
+      options:
+        - Frameworks
+        - Interface
+        - Quality of life
+        - Gameplay
+        - Quests
+        - Weapons
+        - Monsters
+        - Palicoes
+        - Textures
+        - Skins
+        - Music
+        - Bug fixes
+    validations:
+      required: true
+  - type: dropdown
+    id: targets
+    attributes:
+      label: Plays on
+      description: Pick only what you have tested.
+      multiple: true
+      options:
+        - PC recomp
+        - Switch and emulators
+    validations:
+      required: true
+  - type: input
+    id: id
+    attributes:
+      label: Mod ID
+      description: Only needed if your zip contains several mods.
+      placeholder: author/mod-name
+  - type: checkboxes
+    id: agree
+    attributes:
+      label: Before you send it
+      options:
+        - label: I made this mod, or its creator agreed to have it listed.
+          required: true
+        - label: It contains no game files or console keys.
+          required: true
