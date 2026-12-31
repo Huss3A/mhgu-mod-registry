@@ -18,9 +18,12 @@ type Options = {
   files?: Record<string, string>;
   repoLink?: string;
   playsOn?: string;
+  body?: string;
   sender?: string;
   labels?: string[];
   registry?: object[];
+  tagged?: string[];
+  earlier?: string[];
 };
 
 function issueBody(repoLink: string, playsOn = "Both") {
@@ -34,14 +37,14 @@ function issueBody(repoLink: string, playsOn = "Both") {
   ].join("\n\n");
 }
 
-async function submit(command: "check" | "approve", options: Options = {}) {
+async function submit(command: "check" | "approve" | "find", options: Options = {}) {
   const zip = new AdmZip();
   for (const [name, content] of Object.entries(options.files ?? { "romfs/a": "1" })) {
     zip.addFile(name, Buffer.from(content));
   }
   const zipBytes = zip.toBuffer();
   const labels = new Set(options.labels ?? []);
-  const state = { comments: [] as string[], files: {} as Record<string, unknown>, closed: false, dispatched: "" };
+  const state = { comments: [] as string[], files: {} as Record<string, unknown>, closed: false, dispatched: "", opened: [] as { title: string; body: string }[] };
 
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
@@ -55,6 +58,22 @@ async function submit(command: "check" | "approve", options: Options = {}) {
     };
     const { port } = server.address() as AddressInfo;
 
+    if (route === "GET /search/repositories") {
+      assert.match(url.searchParams.get("q")!, /topic:mhgu-mod/);
+      const items = (options.tagged ?? []).map((full_name) => ({ full_name, name: full_name.split("/")[1] }));
+      return send({ total_count: items.length, items });
+    }
+    if (route === "GET /repos/me/list/issues") {
+      return send((options.earlier ?? []).map((repoLink) => ({ state: "closed", body: issueBody(repoLink) })));
+    }
+    if (route === "POST /repos/me/list/issues") {
+      state.opened.push(body);
+      return send({ number: 7 }, 201);
+    }
+    if (route === "GET /repos/Fox/empty") {
+      return send({ full_name: "Fox/empty", name: "empty", owner: { login: "Fox" } });
+    }
+    if (route === "GET /repos/Fox/empty/releases") return send([]);
     if (route === "GET /file.zip") return response.end(zipBytes);
     if (route === "GET /repos/Fox/trap") {
       return send({ full_name: "Fox/trap", name: "trap", owner: { login: "Fox" } });
@@ -103,7 +122,7 @@ async function submit(command: "check" | "approve", options: Options = {}) {
     await fsp.writeFile(event, JSON.stringify({ issue: {
       number: 7,
       title: "[Mod] Trap",
-      body: issueBody(options.repoLink ?? "https://github.com/fox/trap/releases".replace("fox", "Fox"), options.playsOn),
+      body: options.body ?? issueBody(options.repoLink ?? "https://github.com/fox/trap/releases".replace("fox", "Fox"), options.playsOn),
       user: { login: options.sender ?? "fox" },
     } }));
     await fsp.mkdir(path.join(folder, "registry"));
@@ -151,6 +170,30 @@ describe("submissions", { concurrency: true }, () => {
     });
     assert.equal(result.closed, true);
     assert.equal(result.dispatched, "update-list.yml main");
+  });
+
+  test("a tagged repo is put up for approval once it has a release", async () => {
+    const result = await submit("find", { tagged: ["Fox/empty", "Fox/trap"] });
+    assert.deepEqual(result.opened.map(({ title }) => title), ["[Mod] trap"]);
+    assert.match(result.opened[0].body, /^### GitHub link\n\nhttps:\/\/github\.com\/Fox\/trap\n/);
+    assert.match(result.text, /Looks good/);
+    assert.match(result.text, /Found by its `mhgu-mod` topic/);
+    assert.match(result.text, /which category/);
+    assert.doesNotMatch(result.text, /Sent by/);
+    assert.deepEqual(result.labels, ["ready for review"]);
+    assert.deepEqual(result.files, {});
+
+    const approved = await submit("approve", { body: result.opened[0].body, sender: "github-actions[bot]" });
+    assert.deepEqual(approved.files, {
+      "registry/fox--trap.json": { id: "fox/trap", repo: "Fox/trap", name: "trap" },
+    });
+  });
+
+  test("a tagged repo that's listed, or was asked about before, is left alone", async () => {
+    const tagged = ["Fox/trap"];
+    const listed = await submit("find", { tagged, registry: [{ id: "fox/trap", repo: "fox/Trap" }] });
+    const refused = await submit("find", { tagged, earlier: ["https://github.com/fox/trap"] });
+    assert.deepEqual([listed.opened, refused.opened], [[], []]);
   });
 
   test("a mod for one platform is listed for that one only", async () => {

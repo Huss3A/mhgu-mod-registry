@@ -133,7 +133,8 @@ const readConfig = async () => {
 const config = await readConfig().catch(() => ({}));
 if (config.registry) {
   $("listed").replaceChildren("Already on GitHub? ",
-    link(`https://github.com/${config.registry}/issues/new?template=submit-mod.yml`, "Send us the link"), ".");
+    link(`https://github.com/${config.registry}/issues/new?template=submit-mod.yml`, "Send us the link"), ", or add the topic ", el("b", { textContent: "mhgu-mod" }),
+    " to your repo and we'll find it within a few hours.");
 }
 
 $("new").addEventListener("submit", (event) => {

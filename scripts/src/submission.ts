@@ -1,6 +1,7 @@
 // Handles "submit a mod" issues.
 //   check:   looks at the mod and comments what it found
 //   approve: checks again, adds the mod to the registry and closes the issue
+//   find:    opens such an issue for each new repo with the "mhgu-mod" topic
 
 import { promises as fsp } from "node:fs";
 import path from "node:path";
@@ -22,6 +23,9 @@ const FORM_PATH = path.join(ROOT, ".github/ISSUE_TEMPLATE/submit-mod.yml");
 const UPDATE_WORKFLOW = "update-list.yml";
 const REPORT_MARK = "<!-- mod-report -->";
 const BOT = "github-actions[bot]";
+const TOPIC = "mhgu-mod";
+// Keeps a flood of tagged repos from filling the queue. The rest follow in later runs.
+const MAX_FOUND_PER_RUN = 10;
 
 const LABELS = {
   ready: { name: "ready for review", color: "1d76db" },
@@ -52,7 +56,6 @@ const TARGETS: Record<string, string[]> = {
 
 type Issue = {
   number: number;
-  title: string;
   body: string | null;
   user: { login: string };
 };
@@ -158,13 +161,22 @@ async function examine(issue: Issue, registry: RegistryEntry[]): Promise<Report>
       ...(manifest?.category || !category ? {} : { category }),
       ...(manifest?.targets || !targets.length ? {} : { targets }),
     };
+    // The form asks for these, but a tagged repo may not say.
+    if (!manifest?.category && !category) {
+      report.warnings.push("It doesn't say which category it belongs to.");
+    }
+    if (!manifest?.targets && !targets.length) {
+      report.warnings.push("It doesn't say where it plays, so it will show up for every platform.");
+    }
   } catch (error) {
     if ((error as { status?: number }).status) throw error;
     const reason = error instanceof Error ? error.message : String(error);
     report.errors.push(`${quote(reason)}`);
   }
 
-  if (repository.owner.login.toLowerCase() !== issue.user.login.toLowerCase()) {
+  if (issue.user.login === BOT) {
+    report.facts.push(`Found by its ${quote(TOPIC)} topic, which only people who manage the repo can add`);
+  } else if (repository.owner.login.toLowerCase() !== issue.user.login.toLowerCase()) {
     report.warnings.push(
       `Sent by ${quote(issue.user.login)}, but the repo belongs to ${quote(repository.owner.login)}. Make sure its owner agrees.`,
     );
@@ -188,11 +200,11 @@ function describe(report: Report) {
     .join("\n");
 }
 
-function api(issue: Issue) {
+function api(issueNumber: number) {
   const [owner, repo] = process.env.GITHUB_REPOSITORY!.split("/");
   const { rest } = getOctokit();
   const here = { owner, repo };
-  const thisIssue = { ...here, issue_number: issue.number };
+  const thisIssue = { ...here, issue_number: issueNumber };
 
   return {
     async comment(body: string) {
@@ -228,7 +240,7 @@ function api(issue: Issue) {
       await rest.repos.createOrUpdateFileContents({
         ...here,
         path: `registry/${registryFileName(entry.id)}`,
-        message: `Add ${entry.id} (#${issue.number})`,
+        message: `Add ${entry.id} (#${issueNumber})`,
         content: Buffer.from(`${JSON.stringify(entry, null, 2)}\n`).toString("base64"),
       });
     },
@@ -250,20 +262,89 @@ function api(issue: Issue) {
   };
 }
 
+// The same text the form would give, so that everything after this works the same way.
+function formBody(repo: string) {
+  const answers = { "GitHub link": `https://github.com/${repo}`, Category: "", "Plays on": "", "Mod ID": "" };
+  return Object.entries(answers)
+    .map(([label, answer]) => `### ${label}\n\n${answer || "_No response_"}`)
+    .join("\n\n");
+}
+
+async function findTagged(registry: RegistryEntry[]) {
+  const octokit = getOctokit();
+  const [owner, repo] = process.env.GITHUB_REPOSITORY!.split("/");
+  const tagged = await octokit.paginate(octokit.rest.search.repos, {
+    q: `topic:${TOPIC} archived:false`,
+    per_page: 100,
+  });
+  const issues = await octokit.paginate(octokit.rest.issues.listForRepo, {
+    owner,
+    repo,
+    state: "all",
+    per_page: 100,
+  });
+
+  // Closed issues count too, so a mod that was turned down isn't put up again.
+  const known = new Set(registry.map((entry) => entry.repo.toLowerCase()));
+  for (const issue of issues) {
+    const link = issue.body?.match(/^### GitHub link\s+(\S+)/m)?.[1];
+    const asked = link && parseRepo(link);
+    if (asked) known.add(asked.toLowerCase());
+  }
+
+  let found = 0;
+  for (const repository of tagged) {
+    const name = repository.full_name;
+    if (known.has(name.toLowerCase()) || repository.is_template) continue;
+    if (found === MAX_FOUND_PER_RUN) {
+      console.log("More are waiting for the next run");
+      break;
+    }
+    try {
+      const body = formBody(name);
+      const report = await examine({ number: 0, body, user: { login: BOT } }, registry);
+      if (report.errors.length > 0) {
+        // Often just not released yet, so look again next time instead of opening an issue.
+        console.log(`${name} isn't ready:`, report.errors);
+        continue;
+      }
+      const { data: issue } = await octokit.rest.issues.create({
+        owner,
+        repo,
+        title: `[Mod] ${repository.name}`,
+        body,
+      });
+      found++;
+      // Issues opened by a workflow don't start the check, so report right away.
+      const github = api(issue.number);
+      await github.comment(describe(report));
+      await github.label(LABELS.ready.name, []);
+      console.log(`${name} is up for approval`);
+    } catch (error) {
+      console.error(`${name} failed:`, error);
+      process.exitCode = 1;
+    }
+  }
+}
+
 async function run() {
   const command = process.argv[2];
-  if (command !== "check" && command !== "approve") {
-    throw new Error("Usage: node src/submission.ts <check|approve>");
+  if (command !== "check" && command !== "approve" && command !== "find") {
+    throw new Error("Usage: node src/submission.ts <check|approve|find>");
   }
+
+  const registry = await readRegistry(
+    process.env.REGISTRY_DIRECTORY ?? path.join(ROOT, "registry"),
+  );
+  if (command === "find") return findTagged(registry);
 
   // The event holds the issue as it was when the label was added, so an edit
   // made right after approval can't swap in a different mod.
   const event = JSON.parse(await fsp.readFile(process.env.GITHUB_EVENT_PATH!, "utf8"));
   const issue: Issue = event.issue;
-  const github = api(issue);
+  const github = api(issue.number);
 
-  const registryDirectory = process.env.REGISTRY_DIRECTORY ?? path.join(ROOT, "registry");
-  const report = await examine(issue, await readRegistry(registryDirectory));
+  const report = await examine(issue, registry);
   await github.comment(describe(report));
 
   if (report.errors.length > 0 || !report.entry) {
