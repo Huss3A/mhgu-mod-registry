@@ -4,77 +4,44 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <title>MHGU Mods</title>
-<meta name="description" content="Find mods for Monster Hunter Generations Ultimate, straight from their creators' GitHub releases.">
+<meta name="description" content="A list of mods for Monster Hunter Generations Ultimate, on PC and Switch.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Grenze:wght@600;700&family=Hanken+Grotesk:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;700;800&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="hero">
-  <svg class="sky" viewBox="0 0 1600 420" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">
-    <defs>
-      <linearGradient id="dusk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5c0b22"/><stop offset="1" stop-color="#d0352f"/></linearGradient>
-      <linearGradient id="trail" x1="1" y1="0" x2="0" y2="0"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#ff8a70" stop-opacity="0"/></linearGradient>
-    </defs>
-    <path fill="url(#dusk)" d="M0 0h1600v420H0z"/>
-    <g fill="#fff" opacity=".55"><circle cx="930" cy="52" r="1.6"/><circle cx="1040" cy="120" r="1.2"/><circle cx="1180" cy="40" r="1.8"/><circle cx="1505" cy="150" r="1.5"/><circle cx="1395" cy="38" r="1.2"/><circle cx="820" cy="150" r="1.3"/><circle cx="1560" cy="62" r="1.7"/><circle cx="700" cy="60" r="1.2"/></g>
-    <g transform="rotate(-17 1330 130)">
-      <path fill="url(#trail)" opacity=".45" d="M640 130Q1050 92 1336 108l0 44Q1050 168 640 130z"/>
-      <path fill="url(#trail)" d="M820 130Q1120 114 1338 120l0 20Q1120 146 820 130z"/>
-      <path fill="#fff" d="M1318 112q46 2 74 18q-28 16-74 18q16-18 0-36z"/>
-      <path fill="#d9dde6" d="M1322 114l-86-46 46 54zM1322 146l-86 46 46-54z"/>
-      <path fill="#a9b0bf" d="M1322 146l-86 46 30-50z"/>
-    </g>
-    <path fill="#b02a34" d="M0 330Q180 262 300 300T560 268T800 312T1050 250T1290 300T1600 240V420H0z"/>
-    <path fill="#7d1730" d="M0 372Q150 318 330 350T640 322Q720 300 790 338T1040 330Q1130 268 1200 320T1430 330T1600 300V420H0z"/>
-    <path fill="#430a20" d="M0 402Q240 366 470 388T900 372T1240 386T1600 356V420H0z"/>
-  </svg>
-  <div class="wrap">
-    <nav><a class="brand" href="#">MHGU Mods</a><a href="#share">Share a mod</a></nav>
-    <h1>Mods for Monster Hunter Generations Ultimate</h1>
-    <p id="summary">Every download comes straight from its creator's GitHub releases.</p>
+<header>
+  <div class="page">
+    <h1>MHGU Mods</h1>
+    <p>Mods for Monster Hunter Generations Ultimate, on PC and Switch.</p>
+    <a href="#share">Share a mod</a>
   </div>
 </header>
 
-<main>
-  <section class="wrap" aria-label="Mods">
-    <form class="tools" id="tools" role="search">
-      <label class="search"><span>Search</span><input id="q" type="search" placeholder="Name, creator or what it does" autocomplete="off"></label>
-      <label><span>Plays on</span><select id="target"><option value="">Anything</option><option value="recomp">PC recomp</option><option value="game">Switch and emulators</option></select></label>
-      <label><span>Sort by</span><select id="sort"><option value="new">Recently updated</option><option value="top">Most downloaded</option><option value="name">Name</option></select></label>
-    </form>
-    <div class="chips" id="chips" role="group" aria-label="Category"></div>
-    <p id="status" role="status">Loading mods…</p>
-    <div class="grid" id="grid"></div>
-  </section>
+<main class="page">
+  <form id="filters" role="search" hidden>
+    <label class="search">Search <input id="q" type="search" autocomplete="off"></label>
+    <label>Category <select id="category"><option value="">All</option></select></label>
+    <label>Plays on <select id="target"><option value="">Anything</option><option value="recomp">PC recomp</option><option value="game">Switch and emulators</option></select></label>
+    <label>Sort by <select id="sort"><option value="new">Last updated</option><option value="top">Downloads</option><option value="name">Name</option></select></label>
+  </form>
+  <p id="status" role="status">Loading mods…</p>
+  <div id="list"></div>
 
-  <section class="share" id="share">
-    <div class="wrap">
-      <div>
-        <h2>Share a mod</h2>
-        <p>Your mod lives in your own GitHub account, so you stay in control of it. New to GitHub? Fill this in and we'll set up the page for you.</p>
-        <ol>
-          <li><b>Create its home.</b> This form opens GitHub with everything filled in. Press <b>Create repository</b>.</li>
-          <li><b>Drop in your zip.</b> Your new page shows you where. It gets published for you.</li>
-          <li><b>Get listed.</b> Follow the link you get under Issues. Once approved, your mod shows up here, and so does every later update.</li>
-        </ol>
-        <p id="listed"></p>
-        <p class="preview" id="preview">Preview: this isn't connected to GitHub yet.</p>
-      </div>
-      <form id="new">
-        <label><span>Mod name</span><input id="modName" required maxlength="60"></label>
-        <label><span>What does it do?</span><textarea id="modAbout" required maxlength="300" rows="3"></textarea></label>
-        <p class="hint">Will be created as <b id="slug">your-mod-name</b></p>
-        <button class="btn">Continue on GitHub</button>
-      </form>
-    </div>
+  <section id="share">
+    <h2>Share a mod</h2>
+    <p>Mods here are downloaded from their creators' own GitHub pages. If yours doesn't have one yet, start here. GitHub opens with everything filled in, and the new page tells you where to put your zip and how to get on this list.</p>
+    <form id="new">
+      <label>Mod name <input id="modName" required maxlength="60"></label>
+      <label>What it does <input id="modAbout" required maxlength="300"></label>
+      <button>Continue on GitHub</button>
+    </form>
+    <p id="listed"></p>
   </section>
 </main>
 
-<footer><div class="wrap">Fan project. Not affiliated with Capcom. Mods belong to their creators, and no game files are hosted here.</div></footer>
-
-<dialog id="detail" aria-labelledby="dName"></dialog>
+<footer class="page">Made by fans, not affiliated with Capcom. Mods belong to their creators.</footer>
 <script type="module" src="app.js"></script>
 </body>
 </html>

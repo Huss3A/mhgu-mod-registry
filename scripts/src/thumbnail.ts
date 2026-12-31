@@ -12,8 +12,8 @@ async function getReadmeMarkdown(url: string): Promise<string | null> {
 }
 
 export const thumbnailSize = {
-  width: 450,
-  height: 150,
+  width: 640,
+  height: 480,
 } as const;
 
 type ThumbnailInfo = {
@@ -90,15 +90,12 @@ const writeImageFile = (
     return;
   }
 
-  const imageRatio = metadata.width / metadata.height;
-  const desiredRatio = thumbnailSize.width / thumbnailSize.height;
-
   return sharpImage
     .resize({
       ...thumbnailSize,
-      // If the image is taller than our desired thumbnail ratio, we crop the top and bottom.
-      // If the image is wider than our desired thumbnail ratio, we don't crop, we just resize to fit.
-      fit: imageRatio > desiredRatio ? "inside" : "cover",
+      // Keep the whole picture, and never blow up a small one.
+      fit: "inside",
+      withoutEnlargement: true,
     })
     .webp({ smartSubsample: true })
     .toFile(filePath);

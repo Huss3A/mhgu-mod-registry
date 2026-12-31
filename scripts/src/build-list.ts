@@ -13,6 +13,8 @@ import { normalizeId, readManifest, type Manifest } from "./manifest.ts";
 
 const SCHEMA_VERSION = 1;
 const PARALLEL_MODS = 4;
+// Raise this when files should be read again, for example after changing the thumbnail size.
+const CACHE_VERSION = 2;
 
 type ListEntry = {
   id: string;
@@ -47,6 +49,8 @@ type Inspected = {
   note?: string;
 };
 type Cache = Record<string, Inspected>;
+
+const cacheKey = (id: string, sha256: string) => `${id}@${sha256}@${CACHE_VERSION}`;
 
 async function readJson<T>(filePath: string, fallback: T): Promise<T> {
   try {
@@ -106,13 +110,13 @@ async function buildEntry(
 
   let zip: Buffer | undefined;
   let sha256 = githubDigest(asset);
-  let inspected = sha256 ? cache[`${entry.id}@${sha256}`] : undefined;
+  let inspected = sha256 ? cache[cacheKey(entry.id, sha256)] : undefined;
 
   if (!inspected) {
     ({ zip, sha256 } = await downloadAsset(asset));
     inspected = await inspect(entry, asset, zip, outputDirectory);
   }
-  nextCache[`${entry.id}@${sha256}`] = inspected;
+  nextCache[cacheKey(entry.id, sha256!)] = inspected;
 
   const { manifest } = inspected;
   const listEntry: ListEntry = {

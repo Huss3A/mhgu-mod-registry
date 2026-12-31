@@ -23,13 +23,6 @@ function link(url, text, className = "") {
   return el("a", { href: url, textContent: text, className, rel: "noopener" });
 }
 
-function picture(mod) {
-  if (mod.thumbnail) {
-    return el("img", { className: "pic", src: mod.thumbnail, alt: "", loading: "lazy" });
-  }
-  return el("span", { className: "pic blank", ariaHidden: "true", textContent: [...mod.name][0] });
-}
-
 function sizeText(bytes) {
   if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
   if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB`;
@@ -40,17 +33,17 @@ const targetText = (targets) =>
   targets.map((target) => TARGETS[target] ?? target).join(", ");
 
 let mods = [];
-let category = null;
 
-function matches(mod, ignoreCategory) {
+function matches(mod) {
   const words = $("q").value.toLowerCase().split(/\s+/).filter(Boolean);
   const text = [mod.name, mod.id, mod.description, ...mod.authors].join(" ").toLowerCase();
   const target = $("target").value;
+  const category = $("category").value;
   return (
     words.every((word) => text.includes(word)) &&
     // A mod that doesn't say where it works is shown everywhere, as in dreamSort.
     (!target || !mod.targets.length || mod.targets.includes(target)) &&
-    (ignoreCategory || category === null || categoryOf(mod) === category)
+    (!category || (categoryOf(mod) || "other") === category)
   );
 }
 
@@ -60,129 +53,89 @@ const SORTS = {
   name: (a, b) => a.name.localeCompare(b.name),
 };
 
-function card(mod) {
-  return el("a", { className: "card", href: `#mod/${mod.id}` },
-    picture(mod),
-    el("div", {},
-      el("h3", { textContent: mod.name }),
-      el("p", { className: "by", textContent: `by ${mod.authors.join(", ")}` }),
-      el("p", { className: "about", textContent: mod.description || "No description yet." }),
-      el("p", { className: "meta" },
-        el("b", { textContent: CATEGORIES[categoryOf(mod)] }),
-        el("span", { textContent: `Version ${mod.version}` }),
-        el("span", { textContent: `${number.format(mod.downloadCount)} downloads` }),
-        el("span", { textContent: dateText(mod.releasedAt) }))));
-}
-
-function render() {
-  const inScope = mods.filter((mod) => matches(mod, true));
-  const chip = (value, label, count) => {
-    const button = el("button", { type: "button", ariaPressed: String(category === value) },
-      label, el("small", { textContent: count }));
-    button.dataset.category = value ?? "all";
-    button.onclick = () => {
-      category = value;
-      render();
-      $("chips").querySelector("[aria-pressed=true]")?.focus();
-    };
-    return button;
-  };
-  const used = Object.keys(CATEGORIES).filter((key) => mods.some((mod) => categoryOf(mod) === key));
-  $("chips").replaceChildren(
-    chip(null, "All", inScope.length),
-    ...used.map((key) =>
-      chip(key, CATEGORIES[key], inScope.filter((mod) => categoryOf(mod) === key).length)));
-
-  const shown = mods.filter((mod) => matches(mod)).sort(SORTS[$("sort").value]);
-  $("grid").replaceChildren(...shown.map(card));
-  $("status").textContent = shown.length
-    ? `${shown.length} ${shown.length === 1 ? "mod" : "mods"}`
-    : "No mods match. Try fewer words or another category.";
-}
-
 function ruleText(rule) {
   const version = typeof rule === "string" ? rule : rule?.version ?? "*";
   const targets = typeof rule === "object" && Array.isArray(rule?.targets) ? rule.targets : [];
-  const wording = version === "*" ? "any version" : version.replace(/^>=\s*(.+)$/, "$1 or newer");
-  return `, ${wording}${targets.length ? ` (${targetText(targets)} only)` : ""}`;
+  const wording = version === "*" ? "" : ` ${version.replace(/^>=\s*(.+)$/, "$1 or newer")}`;
+  return `${wording}${targets.length ? ` (${targetText(targets)} only)` : ""}`;
 }
 
-function relations(map) {
-  return Object.entries(map).map(([id, rule]) => {
+function relations(label, map) {
+  const parts = Object.entries(map).flatMap(([id, rule]) => {
     const listed = mods.find((mod) => mod.id === id);
     const name = listed
       ? el("a", { href: `#mod/${id}`, textContent: listed.name })
       : id === FORGE
         ? link("https://github.com/Fexty12573/forge/releases", "Forge")
         : id;
-    return el("div", {}, name, ruleText(rule));
+    return ["; ", name, ruleText(rule)];
   });
+  return parts.length ? el("p", { className: "needs" }, el("b", { textContent: label }), " ", ...parts.slice(1), ".") : null;
 }
 
-function showDetail() {
-  const dialog = $("detail");
+function entry(mod) {
+  const category = categoryOf(mod);
+  const facts = [
+    category && CATEGORIES[category],
+    mod.targets.length ? `Plays on ${targetText(mod.targets)}` : "",
+    `Updated ${dateText(mod.releasedAt)}`,
+    `${number.format(mod.downloadCount)} ${mod.downloadCount === 1 ? "download" : "downloads"}`,
+  ].filter(Boolean);
+
+  const text = el("div", {},
+    el("h3", { textContent: mod.name }),
+    el("p", { className: "soft", textContent: `by ${mod.authors.join(", ")}` }),
+    el("p", { className: "about", textContent: mod.description }),
+    relations("Needs", mod.requires),
+    relations("Doesn't work with", mod.conflicts),
+    mod.hasManifest ? null : el("p", { className: "needs", textContent: "Check its GitHub page for what it needs." }),
+    el("div", { className: "get" },
+      link(mod.download, "Download", "download"),
+      el("span", { textContent: `Version ${mod.version}, ${sizeText(mod.size)}` }),
+      link(`https://github.com/${mod.owner}/${mod.repo}`, "GitHub page"),
+      link(mod.gamebanana, "GameBanana page")),
+    el("p", { className: "soft", textContent: `${facts.join(". ")}.` }));
+
+  return el("article", { id: `mod/${mod.id}`, className: mod.thumbnail ? "" : "plain" },
+    text,
+    mod.thumbnail ? el("img", { src: mod.thumbnail, alt: "", loading: "lazy" }) : null);
+}
+
+function render() {
+  const shown = mods.filter(matches).sort(SORTS[$("sort").value]);
+  $("list").replaceChildren(...shown.map(entry));
+  $("status").textContent = shown.length ? "" : "No mods match. Try fewer words or another category.";
+}
+
+// Links such as #mod/kat/late-join go to that mod, even if a filter was hiding it.
+function goToMod() {
   const id = decodeURIComponent(location.hash).match(/^#mod\/(.+)$/)?.[1];
-  const mod = id && mods.find((item) => item.id === id);
-  if (!mod) return dialog.open && dialog.close();
-
-  const rows = [
-    ["Version", [`${mod.version}, ${dateText(mod.releasedAt)}`]],
-    ["Plays on", [mod.targets.length ? targetText(mod.targets) : "Not stated by the creator"]],
-    ["Needs", relations(mod.requires)],
-    ["Clashes with", relations(mod.conflicts)],
-    ["File", [`${mod.asset}, ${sizeText(mod.size)}`]],
-    ["Downloads", [number.format(mod.downloadCount)]],
-  ].filter(([, value]) => value.length);
-
-  dialog.replaceChildren(
-    el("button", { className: "close", ariaLabel: "Close", textContent: "×", onclick: () => dialog.close() }),
-    picture(mod),
-    el("div", { className: "body" },
-      el("h2", { id: "dName", textContent: mod.name }),
-      el("p", { className: "by", textContent: `by ${mod.authors.join(", ")}` }),
-      el("p", { textContent: mod.description || "No description yet." }),
-      el("dl", {}, ...rows.flatMap(([term, value]) => [
-        el("dt", { textContent: term }), el("dd", {}, ...value)])),
-      el("div", { className: "acts" },
-        link(mod.download, "Download", "btn"),
-        link(`https://github.com/${mod.owner}/${mod.repo}`, "View on GitHub"),
-        link(mod.gamebanana, "GameBanana page")),
-      mod.hasManifest ? null : el("p", { className: "note",
-        textContent: "We couldn't read a manifest for this mod, so check its GitHub page for what it needs." })));
-  if (!dialog.open) dialog.showModal();
-  dialog.scrollTop = 0;
+  if (!mods.some((mod) => mod.id === id)) return;
+  if (!$(`mod/${id}`)) {
+    $("filters").reset();
+    render();
+  }
+  $(`mod/${id}`).scrollIntoView();
 }
 
-$("detail").addEventListener("close", () => {
-  if (location.hash.startsWith("#mod/")) history.replaceState(null, "", location.pathname + location.search);
-});
-$("detail").addEventListener("click", (event) => {
-  if (event.target === event.currentTarget) event.currentTarget.close();
-});
-addEventListener("hashchange", showDetail);
-addEventListener("popstate", showDetail);
-$("tools").addEventListener("input", render);
-$("tools").addEventListener("submit", (event) => event.preventDefault());
+addEventListener("hashchange", goToMod);
+$("filters").addEventListener("input", render);
+$("filters").addEventListener("submit", (event) => event.preventDefault());
 
 const slugOf = (name) =>
   name.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "my-mhgu-mod";
 
-// config.json names the repos behind the "Share a mod" steps. Until both are filled in, the page says so.
+// config.json names the repos behind "Share a mod".
 const readConfig = async () => {
   const response = await fetch("config.json");
   return response.ok ? response.json() : {};
 };
 const config = await readConfig().catch(() => ({}));
-$("preview").hidden = Boolean(config.template && config.registry);
 if (config.registry) {
-  $("listed").replaceChildren("Already have your mod on GitHub? ",
-    link(`https://github.com/${config.registry}/issues/new?template=submit-mod.yml`, "Ask for it to be listed"), ".");
+  $("listed").replaceChildren("Already on GitHub? ",
+    link(`https://github.com/${config.registry}/issues/new?template=submit-mod.yml`, "Send us the link"), ".");
 }
 
-$("modName").addEventListener("input", (event) => {
-  $("slug").textContent = event.target.value ? slugOf(event.target.value) : "your-mod-name";
-});
-$("new").addEventListener("reset", () => { $("slug").textContent = "your-mod-name"; });
 $("new").addEventListener("submit", (event) => {
   event.preventDefault();
   const query = new URLSearchParams({
@@ -203,8 +156,12 @@ try {
   const response = await fetch("mods.json");
   if (!response.ok) throw new Error(response.status);
   mods = (await response.json()).mods;
+  const used = Object.keys(CATEGORIES).filter((key) => mods.some((mod) => categoryOf(mod) === key));
+  $("category").append(...used.map((key) => new Option(CATEGORIES[key], key || "other")));
+  // A handful of mods is quicker to read than to filter.
+  $("filters").hidden = mods.length < 5;
   render();
-  showDetail();
+  goToMod();
 } catch (error) {
   console.error(error);
   $("status").textContent = "The mod list didn't load. Refresh the page to try again.";
