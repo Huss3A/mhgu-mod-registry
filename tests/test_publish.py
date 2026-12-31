@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -32,7 +33,7 @@ class PublishTest(unittest.TestCase):
         self.releases, self.issues = {}, []
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.repo)
-        environment = {"GITHUB_REPOSITORY": "Fox/fox-trap", "GITHUB_EVENT_PATH": str(event), "REGISTRY": "me/list"}
+        environment = {"GITHUB_REPOSITORY": "Fox/fox-trap", "GITHUB_EVENT_PATH": str(event), "REGISTRY": "me/list", "TEMPLATE": "me/starter"}
         patches = [mock.patch.dict(os.environ, environment), mock.patch.object(publish, "run", self.fake_run)]
         for patch in patches:
             patch.start()
@@ -86,7 +87,14 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(manifest["description"], "Traps & more")
         self.assertIn("fexty12573/forge", manifest["requires"])
         self.assertEqual(self.remote_files(), ["README.md", "UPDATING.md"])
-        self.assertTrue((self.repo / "README.md").read_text("utf-8").startswith("# Fox Trap"))
+        readme = (self.repo / "README.md").read_text("utf-8")
+        self.assertTrue(readme.startswith("# Fox Trap"))
+        # The registry finds mods by this sentence, so both sides have to agree on it.
+        source = (Path(__file__).parent.parent / "scripts/src/submission.ts").read_text("utf-8")
+        sentence = re.search(r'TEMPLATE_SENTENCE = "(.+)"', source).group(1)
+        self.assertIn(sentence, readme)
+        # Big zips are released by hand, which leaves the starter page as it is.
+        self.assertIn(sentence, (TEMPLATE / "README.md").read_text("utf-8"))
         self.assertIn("github.com/me/list/issues/new?template=submit-mod.yml", self.issues[0][1])
 
     def test_second_upload_raises_version_and_keeps_readme(self):

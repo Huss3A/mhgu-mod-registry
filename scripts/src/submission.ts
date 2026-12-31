@@ -1,7 +1,8 @@
 // Handles "submit a mod" issues.
 //   check:   looks at the mod and comments what it found
 //   approve: checks again, adds the mod to the registry and closes the issue
-//   find:    opens such an issue for each new repo with the "mhgu-mod" topic
+//   find:    opens such an issue for each new repo that was made from our
+//            template or has the "mhgu-mod" topic
 
 import { promises as fsp } from "node:fs";
 import path from "node:path";
@@ -24,6 +25,8 @@ const UPDATE_WORKFLOW = "update-list.yml";
 const REPORT_MARK = "<!-- mod-report -->";
 const BOT = "github-actions[bot]";
 const TOPIC = "mhgu-mod";
+// Must match the sentence that template/.github/scripts/publish.py puts in READMEs.
+const TEMPLATE_SENTENCE = "Made with the MHGU mod template";
 // Keeps a flood of tagged repos from filling the queue. The rest follow in later runs.
 const MAX_FOUND_PER_RUN = 10;
 
@@ -175,7 +178,7 @@ async function examine(issue: Issue, registry: RegistryEntry[]): Promise<Report>
   }
 
   if (issue.user.login === BOT) {
-    report.facts.push(`Found by its ${quote(TOPIC)} topic, which only people who manage the repo can add`);
+    report.facts.push(`Found by itself: it was made from our template, or its owner added the ${quote(TOPIC)} topic`);
   } else if (repository.owner.login.toLowerCase() !== issue.user.login.toLowerCase()) {
     report.warnings.push(
       `Sent by ${quote(issue.user.login)}, but the repo belongs to ${quote(repository.owner.login)}. Make sure its owner agrees.`,
@@ -262,6 +265,26 @@ function api(issueNumber: number) {
   };
 }
 
+// Which repo an issue asks to have listed, if any.
+function askedRepo(body: string | null | undefined) {
+  const link = body?.match(/^### GitHub link\s+(\S+)/m)?.[1];
+  return link ? parseRepo(link)?.toLowerCase() : undefined;
+}
+
+// When a mod's owner fills in the form too, their answers replace the issue that was opened for them.
+async function closeFound(issue: Issue) {
+  const wanted = askedRepo(issue.body);
+  if (!wanted || issue.user.login.toLowerCase() !== wanted.split("/")[0]) return;
+  const { rest, paginate } = getOctokit();
+  const [owner, repo] = process.env.GITHUB_REPOSITORY!.split("/");
+  const open = await paginate(rest.issues.listForRepo, { owner, repo, state: "open", creator: BOT, per_page: 100 });
+  for (const { number, body } of open) {
+    if (number === issue.number || askedRepo(body) !== wanted) continue;
+    await rest.issues.createComment({ owner, repo, issue_number: number, body: `Replaced by #${issue.number}.` });
+    await rest.issues.update({ owner, repo, issue_number: number, state: "closed", state_reason: "not_planned" });
+  }
+}
+
 // The same text the form would give, so that everything after this works the same way.
 function formBody(repo: string) {
   const answers = { "GitHub link": `https://github.com/${repo}`, Category: "", "Plays on": "", "Mod ID": "" };
@@ -270,13 +293,27 @@ function formBody(repo: string) {
     .join("\n\n");
 }
 
-async function findTagged(registry: RegistryEntry[]) {
+async function search(query: string) {
   const octokit = getOctokit();
-  const [owner, repo] = process.env.GITHUB_REPOSITORY!.split("/");
-  const tagged = await octokit.paginate(octokit.rest.search.repos, {
-    q: `topic:${TOPIC} archived:false`,
+  return octokit.paginate(octokit.rest.search.repos, {
+    q: `${query} archived:false`,
     per_page: 100,
   });
+}
+
+// Anyone can copy a sentence, but GitHub itself keeps track of which template a repo came from.
+async function isFromTemplate(repoPath: string) {
+  const { template } = JSON.parse(await fsp.readFile(path.join(ROOT, "config.json"), "utf8"));
+  const [owner, repo] = repoPath.split("/");
+  const { data } = await getOctokit().rest.repos.get({ owner, repo });
+  return data.template_repository?.full_name.toLowerCase() === template.toLowerCase();
+}
+
+async function findNew(registry: RegistryEntry[]) {
+  const octokit = getOctokit();
+  const [owner, repo] = process.env.GITHUB_REPOSITORY!.split("/");
+  const tagged = await search(`topic:${TOPIC}`);
+  const fromTemplate = await search(`"${TEMPLATE_SENTENCE}" in:readme`);
   const issues = await octokit.paginate(octokit.rest.issues.listForRepo, {
     owner,
     repo,
@@ -287,20 +324,22 @@ async function findTagged(registry: RegistryEntry[]) {
   // Closed issues count too, so a mod that was turned down isn't put up again.
   const known = new Set(registry.map((entry) => entry.repo.toLowerCase()));
   for (const issue of issues) {
-    const link = issue.body?.match(/^### GitHub link\s+(\S+)/m)?.[1];
-    const asked = link && parseRepo(link);
-    if (asked) known.add(asked.toLowerCase());
+    const asked = askedRepo(issue.body);
+    if (asked) known.add(asked);
   }
 
   let found = 0;
-  for (const repository of tagged) {
+  const isTagged = new Set(tagged.map((repository) => repository.full_name));
+  for (const repository of [...tagged, ...fromTemplate]) {
     const name = repository.full_name;
     if (known.has(name.toLowerCase()) || repository.is_template) continue;
+    known.add(name.toLowerCase());
     if (found === MAX_FOUND_PER_RUN) {
       console.log("More are waiting for the next run");
       break;
     }
     try {
+      if (!isTagged.has(name) && !(await isFromTemplate(name))) continue;
       const body = formBody(name);
       const report = await examine({ number: 0, body, user: { login: BOT } }, registry);
       if (report.errors.length > 0) {
@@ -336,7 +375,7 @@ async function run() {
   const registry = await readRegistry(
     process.env.REGISTRY_DIRECTORY ?? path.join(ROOT, "registry"),
   );
-  if (command === "find") return findTagged(registry);
+  if (command === "find") return findNew(registry);
 
   // The event holds the issue as it was when the label was added, so an edit
   // made right after approval can't swap in a different mod.
@@ -355,6 +394,7 @@ async function run() {
   if (command === "check") {
     // Anything approved before this check may have changed since.
     await github.label(LABELS.ready.name, [LABELS.problem.name, LABELS.approved.name]);
+    await closeFound(issue);
     console.log("Ready:", report.entry);
     return;
   }

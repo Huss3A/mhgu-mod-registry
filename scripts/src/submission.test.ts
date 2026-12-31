@@ -23,6 +23,9 @@ type Options = {
   labels?: string[];
   registry?: object[];
   tagged?: string[];
+  mentions?: string[];
+  template?: string;
+  waiting?: { number: number; body: string }[];
   earlier?: string[];
 };
 
@@ -44,7 +47,7 @@ async function submit(command: "check" | "approve" | "find", options: Options = 
   }
   const zipBytes = zip.toBuffer();
   const labels = new Set(options.labels ?? []);
-  const state = { comments: [] as string[], files: {} as Record<string, unknown>, closed: false, dispatched: "", opened: [] as { title: string; body: string }[] };
+  const state = { comments: [] as string[], files: {} as Record<string, unknown>, closed: false, dispatched: "", opened: [] as { title: string; body: string }[], replaced: [] as number[] };
 
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
@@ -59,11 +62,15 @@ async function submit(command: "check" | "approve" | "find", options: Options = 
     const { port } = server.address() as AddressInfo;
 
     if (route === "GET /search/repositories") {
-      assert.match(url.searchParams.get("q")!, /topic:mhgu-mod/);
-      const items = (options.tagged ?? []).map((full_name) => ({ full_name, name: full_name.split("/")[1] }));
+      const query = url.searchParams.get("q")!;
+      const names = query === "topic:mhgu-mod archived:false" ? options.tagged
+        : query === '"Made with the MHGU mod template" in:readme archived:false' ? options.mentions
+        : assert.fail(query);
+      const items = (names ?? []).map((full_name) => ({ full_name, name: full_name.split("/")[1] }));
       return send({ total_count: items.length, items });
     }
     if (route === "GET /repos/me/list/issues") {
+      if (url.searchParams.get("creator")) return send(options.waiting ?? []);
       return send((options.earlier ?? []).map((repoLink) => ({ state: "closed", body: issueBody(repoLink) })));
     }
     if (route === "POST /repos/me/list/issues") {
@@ -76,7 +83,8 @@ async function submit(command: "check" | "approve" | "find", options: Options = 
     if (route === "GET /repos/Fox/empty/releases") return send([]);
     if (route === "GET /file.zip") return response.end(zipBytes);
     if (route === "GET /repos/Fox/trap") {
-      return send({ full_name: "Fox/trap", name: "trap", owner: { login: "Fox" } });
+      return send({ full_name: "Fox/trap", name: "trap", owner: { login: "Fox" },
+        ...(options.template ? { template_repository: { full_name: options.template } } : {}) });
     }
     if (route === "GET /repos/Fox/trap/releases") {
       return send([{ tag_name: "v1.0.0", draft: false, prerelease: false, assets: [
@@ -99,6 +107,11 @@ async function submit(command: "check" | "approve" | "find", options: Options = 
     if (route === "POST /repos/me/list/issues/7/comments") {
       state.comments.push(body.body);
       return send({ id: 1 }, 201);
+    }
+    if (/^POST .*\/issues\/(?!7\/)\d+\/comments$/.test(route)) return send({ id: 2 }, 201);
+    if (/^PATCH .*\/issues\/(?!7$)\d+$/.test(route)) {
+      state.replaced.push(Number(route.split("/").pop()));
+      return send({});
     }
     if (route === "PATCH /repos/me/list/issues/7") {
       state.closed = body.state === "closed";
@@ -177,7 +190,7 @@ describe("submissions", { concurrency: true }, () => {
     assert.deepEqual(result.opened.map(({ title }) => title), ["[Mod] trap"]);
     assert.match(result.opened[0].body, /^### GitHub link\n\nhttps:\/\/github\.com\/Fox\/trap\n/);
     assert.match(result.text, /Looks good/);
-    assert.match(result.text, /Found by its `mhgu-mod` topic/);
+    assert.match(result.text, /Found by itself/);
     assert.match(result.text, /which category/);
     assert.doesNotMatch(result.text, /Sent by/);
     assert.deepEqual(result.labels, ["ready for review"]);
@@ -194,6 +207,24 @@ describe("submissions", { concurrency: true }, () => {
     const listed = await submit("find", { tagged, registry: [{ id: "fox/trap", repo: "fox/Trap" }] });
     const refused = await submit("find", { tagged, earlier: ["https://github.com/fox/trap"] });
     assert.deepEqual([listed.opened, refused.opened], [[], []]);
+  });
+
+  test("a mod made from the template is found without a topic, but a copied sentence isn't enough", async () => {
+    const mentions = ["Fox/trap"];
+    const real = await submit("find", { mentions, template: "Huss3A/mhgu-mod-template" });
+    const other = await submit("find", { mentions, template: "Someone/else" });
+    const none = await submit("find", { mentions });
+    const both = await submit("find", { mentions, tagged: mentions });
+    assert.deepEqual([real, other, none, both].map(({ opened }) => opened.length), [1, 0, 0, 1]);
+  });
+
+  test("the owner's own form replaces the issue opened for them, a stranger's doesn't", async () => {
+    const waiting = [
+      { number: 3, body: issueBody("https://github.com/fox/trap") },
+      { number: 4, body: issueBody("https://github.com/fox/other") },
+    ];
+    assert.deepEqual((await submit("check", { waiting })).replaced, [3]);
+    assert.deepEqual((await submit("check", { waiting, sender: "stranger" })).replaced, []);
   });
 
   test("a mod for one platform is listed for that one only", async () => {
