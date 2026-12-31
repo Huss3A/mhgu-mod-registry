@@ -96,9 +96,45 @@ function entry(mod) {
       link(mod.gamebanana, "GameBanana page")),
     el("p", { className: "soft", textContent: `${facts.join(". ")}.` }));
 
-  return el("article", { id: `mod/${mod.id}`, className: mod.thumbnail ? "" : "plain" },
+  return el("article", { id: `mod/${mod.id}`, className: mod.pictures?.length ? "" : "plain" },
     text,
-    mod.thumbnail ? el("img", { src: mod.thumbnail, alt: "", loading: "lazy" }) : null);
+    gallery(mod));
+}
+
+// Pictures sit side by side in a strip that can be swiped. The arrows move it one picture along.
+function gallery(mod) {
+  const files = mod.pictures ?? [];
+  if (!files.length) return null;
+  const strip = el("div", { className: "strip" }, ...files.map((src, index) =>
+    el("img", { src, alt: `Picture ${index + 1} of ${mod.name}`, loading: "lazy" })));
+  if (files.length === 1) return el("div", { className: "pictures" }, strip);
+
+  // Remembers where it's heading, so quick clicks count even while a picture is still sliding in.
+  let current = 0;
+  const count = el("span", { className: "count" });
+  const show = (index) => {
+    current = index;
+    count.textContent = `${index + 1} / ${files.length}`;
+  };
+  const arrow = (step, name, symbol) => el("button", {
+    type: "button", className: `arrow ${name.toLowerCase()}`, ariaLabel: `${name} picture of ${mod.name}`, textContent: symbol,
+    onclick: () => {
+      show((current + step + files.length) % files.length);
+      strip.scrollTo({ left: current * strip.clientWidth });
+    },
+  });
+  // After a swipe, or a change of view, count from the picture that's really showing.
+  let settled;
+  const settle = () => {
+    clearTimeout(settled);
+    settled = setTimeout(() => {
+      if (strip.clientWidth) show(Math.round(strip.scrollLeft / strip.clientWidth));
+    }, 150);
+  };
+  strip.addEventListener("scroll", settle, { passive: true });
+  new ResizeObserver(settle).observe(strip);
+  show(0);
+  return el("div", { className: "pictures" }, strip, arrow(-1, "Previous", "‹"), arrow(1, "Next", "›"), count);
 }
 
 function render() {
@@ -171,8 +207,6 @@ try {
   mods = (await response.json()).mods;
   const used = Object.keys(CATEGORIES).filter((key) => mods.some((mod) => categoryOf(mod) === key));
   $("category").append(...used.map((key) => new Option(CATEGORIES[key], key || "other")));
-  // A handful of mods is quicker to read than to filter.
-  $("filters").hidden = mods.length < 5;
   render();
   goToMod();
 } catch (error) {

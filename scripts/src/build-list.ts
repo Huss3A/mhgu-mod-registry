@@ -8,12 +8,12 @@ import { parseRequiredArgs } from "./args.ts";
 import { getOctokit, rateLimitReached } from "./octokit.ts";
 import { readRegistry, type RegistryEntry } from "./registry.ts";
 import { downloadAsset, findRelease, githubDigest, type Asset } from "./release.ts";
-import { generateModThumbnail } from "./thumbnail.ts";
+import { collectPictures, removeUnused, type Pictures } from "./pictures.ts";
 import { normalizeId, readManifest, type Manifest } from "./manifest.ts";
 
 const SCHEMA_VERSION = 1;
 const PARALLEL_MODS = 4;
-// Raise this when files should be read again, for example after changing the thumbnail size.
+// Raise this when release files should be read again.
 const CACHE_VERSION = 2;
 
 type ListEntry = {
@@ -38,14 +38,13 @@ type ListEntry = {
   downloadCount: number;
   releasedAt: string;
   gamebanana?: string;
-  thumbnail?: string;
+  pictures: string[];
 };
 
 // What was read from a release file, so an unchanged file is never downloaded twice.
 type Inspected = {
   manifest?: Manifest;
   description?: string;
-  thumbnail?: string;
   note?: string;
 };
 type Cache = Record<string, Inspected>;
@@ -65,7 +64,6 @@ async function inspect(
   entry: RegistryEntry,
   asset: Asset,
   archive: Buffer | undefined,
-  outputDirectory: string,
 ): Promise<Inspected> {
   const manifest = archive ? await readManifest(archive, entry.id) : undefined;
   const [owner, repo] = entry.repo.split("/");
@@ -76,19 +74,6 @@ async function inspect(
     description = data.description ?? undefined;
   }
 
-  let thumbnail: string | undefined;
-  try {
-    const image = await generateModThumbnail(
-      entry.id.replace("/", "--"),
-      undefined,
-      `https://raw.githubusercontent.com/${entry.repo}/HEAD/README.md`,
-      outputDirectory,
-    );
-    thumbnail = image.main && `thumbnails/${image.main}`;
-  } catch (error) {
-    console.warn(`${entry.id}: no thumbnail (${error})`);
-  }
-
   let note: string | undefined;
   if (!archive) {
     note = `${asset.name} is too big to check, so its manifest wasn't read`;
@@ -96,13 +81,14 @@ async function inspect(
     note = `${asset.name} has no manifest`;
   }
 
-  return { manifest, description, thumbnail, note };
+  return { manifest, description, note };
 }
 
 async function buildEntry(
   entry: RegistryEntry,
   cache: Cache,
   nextCache: Cache,
+  pictures: Record<string, Pictures>,
   outputDirectory: string,
 ) {
   const [owner, repo] = entry.repo.split("/");
@@ -114,9 +100,16 @@ async function buildEntry(
 
   if (!inspected) {
     ({ archive, sha256 } = await downloadAsset(asset));
-    inspected = await inspect(entry, asset, archive, outputDirectory);
+    inspected = await inspect(entry, asset, archive);
   }
   nextCache[cacheKey(entry.id, sha256!)] = inspected;
+
+  // Pictures can change without a new release. Trouble with them never holds back the mod.
+  try {
+    pictures[entry.id] = await collectPictures(entry.id, entry.repo, pictures[entry.id], outputDirectory);
+  } catch (error) {
+    console.warn(`${entry.id}: kept its old pictures (${error})`);
+  }
 
   const { manifest } = inspected;
   const listEntry: ListEntry = {
@@ -143,7 +136,7 @@ async function buildEntry(
       .reduce((total, { download_count }) => total + download_count, 0),
     releasedAt: release.published_at ?? release.created_at,
     gamebanana: manifest?.gamebananalink,
-    thumbnail: inspected.thumbnail,
+    pictures: pictures[entry.id]?.files ?? [],
   };
 
   return { listEntry, note: inspected.note };
@@ -168,6 +161,8 @@ async function run() {
   const previous = await readJson<{ mods: ListEntry[] }>(listPath, { mods: [] });
   const cache = await readJson<Cache>(cachePath, {});
   const nextCache: Cache = {};
+  const picturesPath = path.join(outputDirectory, "pictures.json");
+  const pictures = await readJson<Record<string, Pictures>>(picturesPath, {});
   const mods: ListEntry[] = [];
   const problems: string[] = [];
 
@@ -176,13 +171,13 @@ async function run() {
     for (let entry = queue.shift(); entry; entry = queue.shift()) {
       const { id } = entry;
       try {
-        const result = await buildEntry(entry, cache, nextCache, outputDirectory);
+        const result = await buildEntry(entry, cache, nextCache, pictures, outputDirectory);
         mods.push(result.listEntry);
         if (result.note) problems.push(`${id}: ${result.note}`);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const lastGood = previous.mods.find((mod) => mod.id === id);
-        if (lastGood) mods.push(lastGood);
+        if (lastGood) mods.push({ ...lastGood, pictures: lastGood.pictures ?? [] });
         problems.push(
           `${id}: ${message} (${lastGood ? `kept ${lastGood.version}` : "not listed"})`,
         );
@@ -195,7 +190,7 @@ async function run() {
 
   // Keep what we know about mods that failed this time.
   for (const [key, value] of Object.entries(cache)) {
-    if (mods.some((mod) => key === `${mod.id}@${mod.sha256}`)) {
+    if (mods.some((mod) => key === cacheKey(mod.id, mod.sha256))) {
       nextCache[key] ??= value;
     }
   }
@@ -215,6 +210,11 @@ async function run() {
     `${JSON.stringify({ schema: SCHEMA_VERSION, generatedAt: new Date().toISOString(), mods }, null, 2)}\n`,
   );
   await fsp.writeFile(cachePath, JSON.stringify(nextCache));
+  await fsp.writeFile(
+    picturesPath,
+    JSON.stringify(Object.fromEntries(Object.entries(pictures).filter(([id]) => listed.has(id)))),
+  );
+  await removeUnused(new Set(mods.flatMap((mod) => mod.pictures)), outputDirectory);
 
   console.log(`\nListed ${mods.length} of ${registry.length} mods`);
   for (const problem of problems.sort()) console.warn(`Note: ${problem}`);

@@ -12,6 +12,10 @@ You do this once. New releases are picked up within about an hour.
 
 A `manifest.json` in it ([dreamSort format](https://github.com/RTHKKona/dreamSort/blob/main/MANIFEST.md)) is recommended: name, version, category and requirements are read from it.
 
+## Pictures
+Put them in a folder called `screenshots` in your repo. The site shows the first 8, in order of name (`1.png`, `2.png`), and they don't need a new release.
+PNG, JPG, WebP and GIF work, up to 15 MB each. Without that folder, the pictures in your README are used.
+
 ## Known limits
 - Only `.zip`, `.7z` and `.rar` files are read, without a password, and only JSON manifests. If a release has several formats, the zip is listed, because every mod manager opens those. Pre-releases are ignored.
 - One file per mod. If a release has separate files per platform, one is picked.

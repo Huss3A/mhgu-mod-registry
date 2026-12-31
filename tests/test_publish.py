@@ -161,6 +161,19 @@ class PublishTest(unittest.TestCase):
                 self.assertIn(expected, self.issues[-1][1])
                 self.assertNotIn(name, self.remote_files())
 
+    def test_pictures_added_while_publishing_are_kept(self):
+        self.upload({"romfs/a": "1"})
+        self.commit("Add files via upload")
+        other = self.repo.parent / "other"
+        self.git("clone", "-q", str(self.remote), str(other), cwd=self.repo.parent)
+        (other / "screenshots").mkdir()
+        (other / "screenshots/1.png").write_bytes(b"x")
+        self.git("add", "-A", cwd=other)
+        self.git("commit", "-q", "-m", "Add pictures", cwd=other)
+        self.git("push", "-q", cwd=other)
+        self.assertEqual(publish.main(), 0)
+        self.assertEqual(self.remote_files(), ["README.md", "UPDATING.md", "screenshots"])
+
     def test_unclear_layout_is_published_without_a_manifest(self):
         self.upload({"A/romfs/x": "1", "B/romfs/x": "1"})
         self.assertEqual(self.go(), 0)
