@@ -17,16 +17,17 @@ import { parseRepo } from "./submission.ts";
 type Options = {
   files?: Record<string, string>;
   repoLink?: string;
+  playsOn?: string;
   sender?: string;
   labels?: string[];
   registry?: object[];
 };
 
-function issueBody(repoLink: string) {
+function issueBody(repoLink: string, playsOn = "Both") {
   return [
     "### GitHub link", repoLink,
     "### Category", "Quality of life",
-    "### Plays on", "PC recomp, Switch and emulators",
+    "### Plays on", playsOn,
     "### Mod ID", "_No response_",
     "### Before you send it",
     "- [x] I made this mod, or its creator agreed to have it listed.\n- [x] It contains no game files or console keys.",
@@ -102,7 +103,7 @@ async function submit(command: "check" | "approve", options: Options = {}) {
     await fsp.writeFile(event, JSON.stringify({ issue: {
       number: 7,
       title: "[Mod] Trap",
-      body: issueBody(options.repoLink ?? "https://github.com/fox/trap/releases".replace("fox", "Fox")),
+      body: issueBody(options.repoLink ?? "https://github.com/fox/trap/releases".replace("fox", "Fox"), options.playsOn),
       user: { login: options.sender ?? "fox" },
     } }));
     await fsp.mkdir(path.join(folder, "registry"));
@@ -146,10 +147,17 @@ describe("submissions", { concurrency: true }, () => {
   test("approval lists the mod, closes the issue and updates the site", async () => {
     const result = await submit("approve", { labels: ["approved"] });
     assert.deepEqual(result.files, {
-      "registry/fox--trap.json": { id: "fox/trap", repo: "Fox/trap", name: "trap", category: "qol", targets: ["recomp", "game"] },
+      "registry/fox--trap.json": { id: "fox/trap", repo: "Fox/trap", name: "trap", category: "qol", targets: ["game", "recomp"] },
     });
     assert.equal(result.closed, true);
     assert.equal(result.dispatched, "update-list.yml main");
+  });
+
+  test("a mod for one platform is listed for that one only", async () => {
+    for (const [playsOn, target] of [["PC recomp", "recomp"], ["Switch and emulators", "game"]]) {
+      const { files } = await submit("approve", { playsOn });
+      assert.deepEqual((files["registry/fox--trap.json"] as { targets: string[] }).targets, [target]);
+    }
   });
 
   test("the manifest wins over the form", async () => {

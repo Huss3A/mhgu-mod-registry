@@ -44,9 +44,10 @@ const CATEGORIES: Record<string, string> = {
   Music: "music",
   "Bug fixes": "bugfixes",
 };
-const TARGETS: Record<string, string> = {
-  "PC recomp": "recomp",
-  "Switch and emulators": "game",
+const TARGETS: Record<string, string[]> = {
+  Both: ["game", "recomp"],
+  "PC recomp": ["recomp"],
+  "Switch and emulators": ["game"],
 };
 
 type Issue = {
@@ -149,7 +150,7 @@ async function examine(issue: Issue, registry: RegistryEntry[]): Promise<Report>
 
     // Only fill in what the manifest leaves out, so later manifest changes still count.
     const category = CATEGORIES[chosen(form.category)[0]];
-    const targets = chosen(form.targets).map((name) => TARGETS[name]).filter(Boolean);
+    const targets = TARGETS[chosen(form.targets)[0]] ?? [];
     report.entry = {
       id,
       repo,

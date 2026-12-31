@@ -35,8 +35,9 @@ body:
     attributes:
       label: Plays on
       description: Pick only what you have tested.
-      multiple: true
+      # These names must match TARGETS in scripts/src/submission.ts.
       options:
+        - Both
         - PC recomp
         - Switch and emulators
     validations:
