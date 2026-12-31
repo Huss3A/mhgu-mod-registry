@@ -1,7 +1,7 @@
 // Reads dreamSort manifests out of a mod's release file.
 // Format: https://github.com/RTHKKona/dreamSort/blob/main/MANIFEST.md
 
-import { openArchive } from "./archive.ts";
+import { type ArchiveFile, openArchive } from "./archive.ts";
 
 const MAX_MANIFEST_BYTES = 64 * 1024;
 const MANIFEST_NAMES = ["manifest.json", "mod.json"];
@@ -91,10 +91,14 @@ function toManifest(data: unknown): Manifest | undefined {
 // Returns undefined if the file has no manifest. Throws if it has manifests, but none for this mod.
 // Without an expected ID, it has to contain exactly one mod.
 export async function readManifest(archive: Buffer, expectedId?: string) {
+  return readManifestFrom(await openArchive(archive), expectedId);
+}
+
+export async function readManifestFrom(files: ArchiveFile[], expectedId?: string) {
   const found: Manifest[] = [];
   const invalid: string[] = [];
 
-  for (const file of await openArchive(archive)) {
+  for (const file of files) {
     if (GAME_FILES.test(file.path)) {
       throw new Error(`Contains a game file or console key: ${file.path}`);
     }

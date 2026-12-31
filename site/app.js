@@ -1,7 +1,7 @@
 const CATEGORIES = {
   frameworks: "Frameworks", ui: "Interface", qol: "Quality of life", gameplay: "Gameplay",
   quests: "Quests", weapons: "Weapons", monsters: "Monsters", follower: "Palicoes",
-  textures: "Textures", skins: "Skins", music: "Music", bugfixes: "Bug fixes", module: "Engine modules", "": "Other",
+  textures: "Textures", skins: "Skins", music: "Music", bugfixes: "Bug fixes", module: "Engine modules", installer: "Installers", "": "Other",
 };
 const TARGETS = { game: "Switch and emulators", recomp: "PC recomp" };
 const FORGE = "fexty12573/forge";
@@ -73,6 +73,16 @@ function relations(label, map) {
   return parts.length ? el("p", { className: "needs" }, el("b", { textContent: label }), " ", ...parts.slice(1), ".") : null;
 }
 
+// Installers for ARM are left to the GitHub page, since few people need one.
+function installerLinks(mod) {
+  const names = { windows: "Windows installer", linux: "Linux installer" };
+  const others = (mod.installers ?? []).filter(({ arch, download }) => arch === "x64" && download !== mod.download);
+  return Object.keys(names).map((platform) => {
+    const installer = others.find((item) => item.platform === platform);
+    return installer ? link(installer.download, names[platform]) : null;
+  });
+}
+
 function entry(mod) {
   const category = categoryOf(mod);
   const facts = [
@@ -88,12 +98,16 @@ function entry(mod) {
     el("p", { className: "about", textContent: mod.description }),
     category === "module" ? el("p", { className: "needs" }, el("b", { textContent: "Engine module:" }),
       " goes in the engine_modules folder, not with your mods. It runs as a program on your PC, so only use it if you trust its creator.") : null,
+    category === "installer" ? el("p", { className: "needs" }, el("b", { textContent: "Installer:" }),
+      " a program you run on your PC, so only use it if you trust its creator. Mod managers can't install this one.") : null,
+    mod.ownFiles ? el("p", { className: "needs" }, el("b", { textContent: "Needs your own copy of" }), ` ${mod.ownFiles}.`) : null,
     relations("Needs", mod.requires),
     relations("Doesn't work with", mod.conflicts),
     mod.hasManifest ? null : el("p", { className: "needs", textContent: "Check its GitHub page for what it needs." }),
     el("div", { className: "get" },
-      link(mod.download, "Download", "download"),
+      link(mod.download, category === "installer" ? "Download installer" : "Download", "download"),
       el("span", { textContent: `Version ${mod.version}, ${sizeText(mod.size)}` }),
+      ...installerLinks(mod),
       link(`https://github.com/${mod.owner}/${mod.repo}`, "GitHub page"),
       link(mod.gamebanana, "GameBanana page")),
     el("p", { className: "soft", textContent: `${facts.join(". ")}.` }));
@@ -207,7 +221,9 @@ try {
   const response = await fetch("mods.json");
   if (!response.ok) throw new Error(response.status);
   const list = await response.json();
-  mods = [...list.mods, ...(list.modules ?? []).map((module) => ({ ...module, category: "module" }))];
+  mods = [...list.mods,
+    ...(list.modules ?? []).map((module) => ({ ...module, category: "module" })),
+    ...(list.installerOnly ?? []).map((installer) => ({ ...installer, category: "installer" }))];
   const used = Object.keys(CATEGORIES).filter((key) => mods.some((mod) => categoryOf(mod) === key));
   $("category").append(...used.map((key) => new Option(CATEGORIES[key], key || "other")));
   render();

@@ -8,6 +8,7 @@ Mods stay in their creators' own GitHub repos. This repo only holds one small fi
 - **Already on GitHub:** [send your repo's link](https://github.com/Huss3A/mhgu-mod-registry/issues/new?template=submit-mod.yml). It needs a published release with the mod as a `.zip`, `.7z` or `.rar`.
 - **Or let it be found:** add the [topic](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/classifying-your-repository-with-topics) `mhgu-mod` to your repo. Once it has a release with a readable mod file, it's put up for approval by itself.
 - **Engine modules** for the PC recomp work the same way, with the topic `mhgu-module`. The file needs a folder with a `.dll` or `.so` of the same name in it, like `visuals/visuals.dll`.
+- **Installers** (`.exe`, `.msi`, `.AppImage`) in the release are linked next to the mod's own file, if their name says "installer" or "setup". A mod can also come as an installer only. If it needs files from another game, say so in the form, and the site shows it.
 
 You do this once. New releases are picked up within about an hour.
 
@@ -19,7 +20,7 @@ PNG, JPG, WebP and GIF work, up to 15 MB each. Without that folder, the pictures
 
 ## Known limits
 - Only `.zip`, `.7z` and `.rar` files are read, without a password, and only JSON manifests. If a release has several formats, the zip is listed, because every mod manager opens those. Pre-releases are ignored.
-- One file per mod. If a release has separate files per platform, one is picked.
+- One file per mod. If a release has several, one with "all-in-one" in its name is picked first, then the one with the shortest name.
 - GitHub pauses the hourly jobs after 60 days without any commits here. The Actions page has a button to turn them back on.
 - Files over 60 MB are listed, but not looked into.
 
@@ -28,7 +29,7 @@ PNG, JPG, WebP and GIF work, up to 15 MB each. Without that folder, the pictures
 2. A maintainer adds the `approved` label. The mod is added to `registry/` and the issue closes. Closing the issue without the label turns the mod down, and it won't be brought up again by itself.
 3. Every hour, the latest release of each mod is read and the site is rebuilt. If a mod's release breaks, its last good version stays listed.
 
-In `mods.json`, engine modules are under `modules`, apart from `mods`, because they belong in a different folder.
+In `mods.json`, only `mods` holds files that can be installed like a mod. Engine modules are under `modules`, because they belong in a different folder, and mods that only come as an installer are under `installerOnly`.
 
 To see what's new without waiting, run "Look for mods" in the Actions tab. It lists new mods on the run's page, and only puts the ones you name up for approval.
 

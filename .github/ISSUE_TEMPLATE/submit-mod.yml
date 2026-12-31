@@ -6,7 +6,7 @@ body:
     id: repo
     attributes:
       label: GitHub link
-      description: The page of your mod's repo. It needs a published release with your mod as a zip, 7z or RAR file.
+      description: The page of your mod's repo. It needs a published release with your mod as a zip, 7z or RAR file, or an installer.
       placeholder: https://github.com/you/your-mod
     validations:
       required: true
@@ -48,6 +48,12 @@ body:
       label: Mod ID
       description: Only needed if your file contains several mods.
       placeholder: author/mod-name
+  - type: input
+    id: ownFiles
+    attributes:
+      label: Files people need to own
+      description: Only if your mod or its installer needs files from another game. Name the game and version.
+      placeholder: Monster Hunter 4 Ultimate (EUR)
   - type: checkboxes
     id: agree
     attributes:

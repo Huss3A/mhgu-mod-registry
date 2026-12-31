@@ -10,8 +10,9 @@ import path from "node:path";
 
 import { parseIssue } from "@github/issue-parser";
 
+import { PROGRAM } from "./assets.ts";
+import { inspectContents } from "./contents.ts";
 import { ID_PATTERN, normalizeId, readManifest } from "./manifest.ts";
-import { inspectLibraries } from "./modules.ts";
 import { getOctokit } from "./octokit.ts";
 import {
   readRegistry,
@@ -19,7 +20,7 @@ import {
   REPO_PATTERN,
   type RegistryEntry,
 } from "./registry.ts";
-import { downloadAsset, findRelease } from "./release.ts";
+import { downloadAsset, findRelease, readReleaseManifest } from "./release.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const FORM_PATH = path.join(ROOT, ".github/ISSUE_TEMPLATE/submit-mod.yml");
@@ -127,13 +128,16 @@ async function examine(issue: Issue, registry: RegistryEntry[]): Promise<Report>
   const wantedId = normalizeId(typed(form.id));
 
   try {
-    const { release, asset } = await findRelease(repo);
+    const { release, asset, installers } = await findRelease(repo);
     const { archive } = await downloadAsset(asset);
-    const manifest = archive && (await readManifest(archive, wantedId || undefined));
+    const manifest =
+      (archive && (await readManifest(archive, wantedId || undefined))) ??
+      (await readReleaseManifest(release.assets, wantedId || undefined));
     const topics = repository.topics ?? [];
-    const { libraries, isModule } = archive
-      ? await inspectLibraries(archive)
-      : { libraries: [], isModule: topics.includes(MODULE_TOPIC) };
+    const isProgram = PROGRAM.test(asset.name);
+    const { programs, isModule, isInstaller } = archive
+      ? await inspectContents(archive, asset.name)
+      : { programs: [], isModule: !isProgram && topics.includes(MODULE_TOPIC), isInstaller: isProgram };
     const id = manifest?.id ?? (wantedId || repo.toLowerCase());
 
     if (!ID_PATTERN.test(id)) {
@@ -145,8 +149,19 @@ async function examine(issue: Issue, registry: RegistryEntry[]): Promise<Report>
       report.errors.push(
         `It has the ${quote(MODULE_TOPIC)} topic, but the file isn't an engine module. A module is a folder with a \`.dll\` or \`.so\` of the same name in it, like \`visuals/visuals.dll\`. For a normal mod, use the ${quote(MOD_TOPIC)} topic.`,
       );
-    } else if (libraries.length > 0) {
-      report.warnings.push(`It contains a program for PC: ${quote(libraries[0])}. Check why a mod needs it.`);
+    } else if (isInstaller) {
+      report.warnings.push("It only comes as an installer, which is a program people run on their PC. Only approve it if you trust its creator or have read its code.");
+    } else {
+      if (programs.length > 0) {
+        report.warnings.push(`It contains a program for PC: ${quote(programs[0])}. Check why a mod needs it.`);
+      }
+      if (installers.length > 0) {
+        report.warnings.push(`The site will also link to its installer, a program people run on their PC: ${quote(installers[0].name)}. Only approve it if you trust its creator.`);
+      }
+    }
+    const ownFiles = typed(form.ownFiles).replace(/\s+/g, " ").slice(0, 100);
+    if (isInstaller && !ownFiles) {
+      report.warnings.push('Installers often need files from a game people already own. If this one does, edit this issue and fill in "Files people need to own" before approving.');
     }
     if (registry.some((entry) => entry.id === id)) {
       report.errors.push(
@@ -160,14 +175,15 @@ async function examine(issue: Issue, registry: RegistryEntry[]): Promise<Report>
 
     report.facts.push(
       `Mod: ${quote(manifest?.name ?? repository.name)}, version ${quote(manifest?.version ?? release.tag_name)}`,
-      `Kind: ${isModule ? "engine module for the PC recomp" : "mod"}`,
+      `Kind: ${isModule ? "engine module for the PC recomp" : isInstaller ? "installer" : installers.length ? "mod, with an installer as well" : "mod"}`,
       `ID: ${quote(id)}`,
       `Repo: https://github.com/${repo}`,
       `File: ${quote(asset.name)}`,
+      ...(ownFiles ? [`Needs people to own: ${quote(ownFiles)}`] : []),
     );
-    if (!archive) {
+    if (!archive && !isProgram) {
       report.warnings.push("The file is too big to look inside, so check it by hand.");
-    } else if (!manifest) {
+    } else if (!manifest && !isInstaller) {
       report.warnings.push("There's no `manifest.json` in the file, so mod managers will know less about it.");
     }
 
@@ -181,6 +197,7 @@ async function examine(issue: Issue, registry: RegistryEntry[]): Promise<Report>
       ...(manifest?.name ? {} : { name: repository.name }),
       ...(manifest?.category || !category ? {} : { category }),
       ...(manifest?.targets || !targets.length ? {} : { targets }),
+      ...(ownFiles ? { ownFiles } : {}),
     };
     // The form asks for these, but a tagged repo may not say.
     if (!isModule && !manifest?.category && !category) {
@@ -305,7 +322,7 @@ async function closeFound(issue: Issue) {
 
 // The same text the form would give, so that everything after this works the same way.
 function formBody(repo: string) {
-  const answers = { "GitHub link": `https://github.com/${repo}`, Category: "", "Plays on": "", "Mod ID": "" };
+  const answers = { "GitHub link": `https://github.com/${repo}`, Category: "", "Plays on": "", "Mod ID": "", "Files people need to own": "" };
   return Object.entries(answers)
     .map(([label, answer]) => `### ${label}\n\n${answer || "_No response_"}`)
     .join("\n\n");

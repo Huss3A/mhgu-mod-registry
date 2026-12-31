@@ -5,16 +5,18 @@ import { promises as fsp } from "node:fs";
 import path from "node:path";
 
 import { parseRequiredArgs } from "./args.ts";
+import { describeInstaller, type Installer, PROGRAM } from "./assets.ts";
+import { inspectContents } from "./contents.ts";
 import { getOctokit, rateLimitReached } from "./octokit.ts";
 import { readRegistry, type RegistryEntry } from "./registry.ts";
-import { downloadAsset, findRelease, githubDigest, type Asset } from "./release.ts";
+import { downloadAsset, findRelease, githubDigest, readReleaseManifest, type Asset } from "./release.ts";
 import { collectPictures, removeUnused, type Pictures } from "./pictures.ts";
 import { normalizeId, readManifest, type Manifest } from "./manifest.ts";
 
 const SCHEMA_VERSION = 1;
 const PARALLEL_MODS = 4;
 // Raise this when release files should be read again.
-const CACHE_VERSION = 2;
+const CACHE_VERSION = 3;
 
 type ListEntry = {
   id: string;
@@ -38,16 +40,22 @@ type ListEntry = {
   downloadCount: number;
   releasedAt: string;
   gamebanana?: string;
+  installers: Installer[];
+  ownFiles?: string;
   pictures: string[];
 };
 
 // What was read from a release file, so an unchanged file is never downloaded twice.
 type Inspected = {
+  isInstaller?: boolean;
   manifest?: Manifest;
   description?: string;
   note?: string;
 };
 type Cache = Record<string, Inspected>;
+
+const SECTIONS = ["mods", "modules", "installerOnly"] as const;
+type Section = (typeof SECTIONS)[number];
 
 const cacheKey = (id: string, sha256: string) => `${id}@${sha256}@${CACHE_VERSION}`;
 
@@ -64,8 +72,12 @@ async function inspect(
   entry: RegistryEntry,
   asset: Asset,
   archive: Buffer | undefined,
+  releaseAssets: Asset[],
 ): Promise<Inspected> {
-  const manifest = archive ? await readManifest(archive, entry.id) : undefined;
+  const isProgram = PROGRAM.test(asset.name);
+  const isInstaller = archive ? (await inspectContents(archive, asset.name)).isInstaller : isProgram;
+  const manifest =
+    (archive && (await readManifest(archive, entry.id))) ?? (await readReleaseManifest(releaseAssets, entry.id));
   const [owner, repo] = entry.repo.split("/");
 
   let description: string | undefined;
@@ -75,13 +87,13 @@ async function inspect(
   }
 
   let note: string | undefined;
-  if (!archive) {
-    note = `${asset.name} is too big to check, so its manifest wasn't read`;
+  if (!archive && !isProgram) {
+    note = `${asset.name} is too big to check`;
   } else if (!manifest) {
     note = `${asset.name} has no manifest`;
   }
 
-  return { manifest, description, note };
+  return { isInstaller, manifest, description, note };
 }
 
 async function buildEntry(
@@ -92,7 +104,7 @@ async function buildEntry(
   outputDirectory: string,
 ) {
   const [owner, repo] = entry.repo.split("/");
-  const { release, releases, asset } = await findRelease(entry.repo, entry.asset);
+  const { release, releases, asset, installers } = await findRelease(entry.repo, entry.asset);
 
   let archive: Buffer | undefined;
   let sha256 = githubDigest(asset);
@@ -100,7 +112,7 @@ async function buildEntry(
 
   if (!inspected) {
     ({ archive, sha256 } = await downloadAsset(asset));
-    inspected = await inspect(entry, asset, archive);
+    inspected = await inspect(entry, asset, archive, release.assets);
   }
   nextCache[cacheKey(entry.id, sha256!)] = inspected;
 
@@ -137,10 +149,14 @@ async function buildEntry(
       .reduce((total, { download_count }) => total + download_count, 0),
     releasedAt: release.published_at ?? release.created_at,
     gamebanana: manifest?.gamebananalink,
+    installers: installers.map(describeInstaller),
+    ownFiles: entry.ownFiles,
     pictures: pictures[entry.id]?.files ?? [],
   };
 
-  return { listEntry, note: inspected.note };
+  const section: Section =
+    entry.kind === "module" ? "modules" : inspected.isInstaller ? "installerOnly" : "mods";
+  return { listEntry, section, note: inspected.note };
 }
 
 async function run() {
@@ -159,13 +175,13 @@ async function run() {
   await fsp.mkdir(outputDirectory, { recursive: true });
 
   const registry = await readRegistry(path.resolve(values.registryDirectory));
-  const previous = await readJson<{ mods: ListEntry[]; modules?: ListEntry[] }>(listPath, { mods: [] });
-  const previousMods = [...previous.mods, ...(previous.modules ?? [])];
+  const previous = await readJson<Partial<Record<Section, ListEntry[]>>>(listPath, {});
   const cache = await readJson<Cache>(cachePath, {});
   const nextCache: Cache = {};
   const picturesPath = path.join(outputDirectory, "pictures.json");
   const pictures = await readJson<Record<string, Pictures>>(picturesPath, {});
   const mods: ListEntry[] = [];
+  const sections = new Map<string, Section>();
   const problems: string[] = [];
 
   const queue = [...registry];
@@ -175,11 +191,16 @@ async function run() {
       try {
         const result = await buildEntry(entry, cache, nextCache, pictures, outputDirectory);
         mods.push(result.listEntry);
+        sections.set(id, result.section);
         if (result.note) problems.push(`${id}: ${result.note}`);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        const lastGood = previousMods.find((mod) => mod.id === id);
-        if (lastGood) mods.push({ ...lastGood, pictures: lastGood.pictures ?? [] });
+        const section = SECTIONS.find((name) => previous[name]?.some((mod) => mod.id === id));
+        const lastGood = section && previous[section]?.find((mod) => mod.id === id);
+        if (lastGood) {
+          mods.push({ ...lastGood, installers: lastGood.installers ?? [], pictures: lastGood.pictures ?? [] });
+          sections.set(id, section);
+        }
         problems.push(
           `${id}: ${message} (${lastGood ? `kept ${lastGood.version}` : "not listed"})`,
         );
@@ -207,13 +228,15 @@ async function run() {
     }
   }
 
-  // Modules are kept apart, so a mod manager that doesn't know about them can't install one as a mod.
-  const moduleIds = new Set(registry.filter(({ kind }) => kind === "module").map(({ id }) => id));
+  // Only "mods" can be installed like a mod. The others are kept apart, so a mod manager
+  // that doesn't know about them never tries.
+  const inSection = (section: Section) => mods.filter(({ id }) => sections.get(id) === section);
   const content = {
     schema: SCHEMA_VERSION,
     generatedAt: new Date().toISOString(),
-    mods: mods.filter(({ id }) => !moduleIds.has(id)),
-    modules: mods.filter(({ id }) => moduleIds.has(id)),
+    mods: inSection("mods"),
+    modules: inSection("modules"),
+    installerOnly: inSection("installerOnly"),
   };
   await fsp.writeFile(
     listPath,

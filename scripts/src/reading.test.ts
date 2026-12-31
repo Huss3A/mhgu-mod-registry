@@ -5,7 +5,8 @@ import { test } from "node:test";
 import AdmZip from "adm-zip";
 
 import { openArchive } from "./archive.ts";
-import { pickAsset } from "./assets.ts";
+import { describeInstaller, findInstallers, pickAsset } from "./assets.ts";
+import { inspectContents } from "./contents.ts";
 import { readManifest } from "./manifest.ts";
 
 function zipOf(files: Record<string, string>) {
@@ -126,4 +127,39 @@ test("picks the mod out of a release with several files", () => {
     "Mod-all-in-one.zip",
   );
   assert.equal(pickAsset(assetsOf("Mod.exe")), undefined);
+});
+
+test("finds the mod and its installers in a big release", () => {
+  const assets = assetsOf(
+    "manifest.json", "Big-Installer-6.3.1-arm64.AppImage", "Big-Installer-6.3.1-arm64.exe",
+    "Big-Installer-6.3.1-x86_64.AppImage", "Big-Installer-6.3.1-x86_64.exe", "Zip-icons-6.3.1.zip",
+    "Zip-Big-6.3.1-all-in-one.zip", "Zip-Big-HD-6.3.1.zip", "Zip-update-6.0.0-to-6.3.1-installer-only.zip",
+  );
+  assert.equal(pickAsset(assets)?.name, "Zip-Big-6.3.1-all-in-one.zip");
+  assert.deepEqual(
+    findInstallers(assets, true).map(describeInstaller).map(({ platform, arch }) => `${platform} ${arch}`),
+    ["windows x64", "windows arm64", "linux x64", "linux arm64"],
+  );
+});
+
+test("other tools aren't installers, unless there's nothing else", () => {
+  const tool = assetsOf("Mod.zip", "converter.exe");
+  assert.deepEqual(findInstallers(tool, true), []);
+  assert.equal(findInstallers(assetsOf("setup.exe", "Mod.zip"), true).length, 1);
+  assert.equal(findInstallers(assetsOf("Mod.exe"), false).length, 1);
+  assert.equal(pickAsset(assetsOf("Mod-ZeroAsset-Installer.zip", "Mod-ZeroAsset-Installer.zip.sha256")), undefined);
+  assert.equal(findInstallers(assetsOf("Mod-ZeroAsset-Installer.zip", "a.sha256"), false).length, 1);
+  assert.deepEqual(findInstallers(assetsOf("update-installer-only.zip"), false), []);
+});
+
+test("tells installers, mods and modules apart by what's inside", async () => {
+  const kind = async (name: string, ...paths: string[]) => {
+    const { isInstaller, isModule } = await inspectContents(zipOf(Object.fromEntries(paths.map((path) => [path, "x"]))), name);
+    return isInstaller ? "installer" : isModule ? "module" : "mod";
+  };
+  assert.equal(await kind("M-Installer.zip", "M/m-installer.exe", "M/plugins/a.nro"), "installer");
+  assert.equal(await kind("M.zip", "M/setup.exe", "M/data.bin", "M/setup.dll"), "installer");
+  assert.equal(await kind("M.zip", "M/romfs/a", "M/tools/convert.exe"), "mod");
+  assert.equal(await kind("M.zip", "M/M.dll", "M/other.dll"), "module");
+  assert.equal(await kind("M-Installer.zip", "M/romfs/a"), "mod");
 });

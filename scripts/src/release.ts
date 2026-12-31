@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
-import { pickAsset, type Asset } from "./assets.ts";
+import { findInstallers, pickAsset, PROGRAM, type Asset } from "./assets.ts";
+import { readManifestFrom } from "./manifest.ts";
 import { getOctokit } from "./octokit.ts";
 
 export type { Asset };
@@ -18,10 +19,29 @@ export async function findRelease(repoPath: string, wantedAsset?: string) {
   const release = releases[0];
   if (!release) throw new Error("No stable release");
 
-  const asset = pickAsset(release.assets, wantedAsset);
-  if (!asset) throw new Error(`Release ${release.tag_name} has no zip, 7z or RAR file with the mod`);
+  const modFile = pickAsset(release.assets, wantedAsset);
+  const installers = findInstallers(release.assets, Boolean(modFile));
+  // Some mods only come as an installer, for example because they need files from another game.
+  const asset = modFile ?? installers[0];
+  if (!asset) throw new Error(`Release ${release.tag_name} has no zip, 7z or RAR file with the mod, and no installer`);
 
-  return { release, releases, asset };
+  return { release, releases, asset, installers };
+}
+
+// Mods that are too big to look into, or only come as a program, can have their manifest next to them in the release.
+export async function readReleaseManifest(assets: Asset[], expectedId?: string) {
+  try {
+    return await readManifestFrom(
+      assets.map(({ name, size, browser_download_url }) => ({
+        path: name,
+        size,
+        read: async () => Buffer.from(await (await fetch(browser_download_url)).arrayBuffer()),
+      })),
+      expectedId,
+    );
+  } catch {
+    return undefined;
+  }
 }
 
 export function githubDigest(asset: Asset) {
@@ -31,7 +51,10 @@ export function githubDigest(asset: Asset) {
 // Very big files aren't downloaded. Those rely on GitHub's own checksum.
 export async function downloadAsset(asset: Asset) {
   const expected = githubDigest(asset);
+  const isProgram = PROGRAM.test(asset.name);
 
+  // Programs are never opened, so there's no need to download one with a known checksum.
+  if (isProgram && expected) return { archive: undefined, sha256: expected };
   if (asset.size > MAX_DOWNLOAD_BYTES) {
     if (!expected) {
       throw new Error(`${asset.name} is too big to check and has no checksum`);
@@ -48,5 +71,5 @@ export async function downloadAsset(asset: Asset) {
   if (expected && expected !== sha256) {
     throw new Error(`${asset.name} doesn't match GitHub's checksum`);
   }
-  return { archive, sha256 };
+  return { archive: isProgram ? undefined : archive, sha256 };
 }

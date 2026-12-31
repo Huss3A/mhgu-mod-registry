@@ -15,6 +15,8 @@ export type RegistryEntry = {
   name?: string;
   category?: string;
   targets?: string[];
+  // What people must already own to use it, such as another game.
+  ownFiles?: string;
 };
 
 export function registryFileName(id: string) {

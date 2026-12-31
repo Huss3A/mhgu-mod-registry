@@ -30,14 +30,17 @@ type Options = {
   repos?: string;
   modules?: string[];
   topics?: string[];
+  assets?: string[];
+  ownFiles?: string;
 };
 
-function issueBody(repoLink: string, playsOn = "Both") {
+function issueBody(repoLink: string, playsOn = "Both", ownFiles = "_No response_") {
   return [
     "### GitHub link", repoLink,
     "### Category", "Quality of life",
     "### Plays on", playsOn,
     "### Mod ID", "_No response_",
+    "### Files people need to own", ownFiles,
     "### Before you send it",
     "- [x] I made this mod, or its creator agreed to have it listed.\n- [x] It contains no game files or console keys.",
   ].join("\n\n");
@@ -92,7 +95,9 @@ async function submit(command: "check" | "approve" | "find" | "look", options: O
     }
     if (route === "GET /repos/Fox/trap/releases") {
       return send([{ tag_name: "v1.0.0", draft: false, prerelease: false, assets: [
-        { name: "trap.zip", size: zipBytes.length, browser_download_url: `http://127.0.0.1:${port}/file.zip` },
+        ...(options.assets ?? ["trap.zip"]).map((name) => (
+          { name, size: zipBytes.length, browser_download_url: `http://127.0.0.1:${port}/file.zip` }
+        )),
       ] }]);
     }
     if (route === "GET /repos/me/list") return send({ default_branch: "main" });
@@ -140,7 +145,7 @@ async function submit(command: "check" | "approve" | "find" | "look", options: O
     await fsp.writeFile(event, JSON.stringify({ issue: {
       number: 7,
       title: "[Mod] Trap",
-      body: options.body ?? issueBody(options.repoLink ?? "https://github.com/fox/trap/releases".replace("fox", "Fox"), options.playsOn),
+      body: options.body ?? issueBody(options.repoLink ?? "https://github.com/fox/trap/releases".replace("fox", "Fox"), options.playsOn, options.ownFiles),
       user: { login: options.sender ?? "fox" },
     } }));
     await fsp.mkdir(path.join(folder, "registry"));
@@ -233,6 +238,25 @@ describe("submissions", { concurrency: true }, () => {
     assert.deepEqual(sent.files, { "registry/fox--trap.json": entry });
     const both = await submit("find", { tagged: ["Fox/trap"], modules: ["Fox/trap"], files });
     assert.equal(both.opened.length, 1);
+  });
+
+  test("a mod that only comes as an installer is pointed out, with what people need to own", async () => {
+    const files = { "Trap/trap-installer.exe": "x", "Trap/a.nro": "x" };
+    const assets = ["Trap-Installer.zip"];
+    const checked = await submit("check", { files, assets });
+    assert.match(checked.text, /Kind: installer/);
+    assert.match(checked.text, /only comes as an installer/);
+    assert.match(checked.text, /files from a game people already own/);
+
+    const approved = await submit("approve", { files, assets, ownFiles: "Monster Hunter 4 Ultimate (EUR)" });
+    assert.doesNotMatch(approved.text, /already own/);
+    assert.equal((approved.files["registry/fox--trap.json"] as { ownFiles: string }).ownFiles, "Monster Hunter 4 Ultimate (EUR)");
+
+    const program = await submit("check", { assets: ["Trap.exe"] });
+    assert.match(program.text, /Kind: installer/);
+    const both = await submit("check", { assets: ["trap.zip", "Trap-Setup.exe"] });
+    assert.match(both.text, /Kind: mod, with an installer/);
+    assert.match(both.text, /link to its installer.*`Trap-Setup\.exe`/);
   });
 
   test("a normal mod isn't taken for an engine module", async () => {
